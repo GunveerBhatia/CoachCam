@@ -12,19 +12,29 @@ enum CameraPosition {
 struct LensOption: Identifiable, Hashable {
     let zoom: CGFloat
     var id: CGFloat { zoom }
-    var label: String { zoom < 1 ? "0.5x" : "\(Int(zoom))x" }
+    var label: String { zoom < 1 ? "0.5" : "\(Int(zoom))" }
+    var spokenLabel: String { zoom < 1 ? "Ultra wide, 0.5 times" : "\(Int(zoom)) times zoom" }
 }
 
-/// Owns the camera: the AVCaptureSession, the lens/zoom, focus, and photo capture.
+/// A finished photo straight from the camera, before it's stored anywhere.
+struct CapturedPhoto {
+    let data: Data
+    let fileExtension: String     // "heic" or "jpg"
+    var timing: ShotTiming
+}
+
+/// Owns the camera: the AVCaptureSession, lens/zoom, focus and photo capture.
 ///
 /// Threading:
 /// - All session and device changes happen on `sessionQueue` (AVFoundation is slow and
 ///   must not block the UI).
-/// - Frames for analysis arrive on `videoQueue`.
+/// - Frames arrive on `videoQueue` (M1 only counts them; analysis arrives in M2).
 /// - `@Published` properties are only changed on the main thread.
 ///
-/// Future video support: add an `AVCaptureMovieFileOutput` (or asset writer) in
-/// `configureSession()` next to the photo output. Nothing else here needs to change.
+/// SAFETY RULE for this file: many AVFoundation setters throw Objective-C exceptions
+/// (which Swift can't catch) when a value isn't supported. Every setter is guarded by its
+/// matching "can…/is…Supported/available…" check first. `deliversPreviewSizedOutputBuffers`
+/// crashed build 6 and must not come back.
 final class CameraService: NSObject, ObservableObject {
 
     // MARK: Published state for the UI
@@ -33,24 +43,20 @@ final class CameraService: NSObject, ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var position: CameraPosition = .back
     @Published private(set) var lensOptions: [LensOption] = []
-    @Published private(set) var zoom: CGFloat = 1                 // Current display zoom (1 = 24mm main).
-    @Published private(set) var physicalLens = "—"                // Which physical camera iOS is using right now.
-    @Published private(set) var lastThumbnail: UIImage?
-    @Published private(set) var shutterFlash = false             // Briefly true when a photo is taken.
-    @Published private(set) var lastSaveMessage: String?
+    @Published private(set) var zoom: CGFloat = 1
+    @Published private(set) var shutterFlash = false
+    /// Which speed features are really on, e.g. ["Zero shutter lag: on", …]. For the debug screen.
+    @Published private(set) var featureReport: [String] = []
 
-    /// Live numbers for the debug overlay (updated about 4 times a second).
-    let stats = LiveStats()
-
-    /// Hook for frame analysis (M2). Called on `videoQueue` for every camera frame;
-    /// the analyzer decides for itself how often to do real work.
-    /// Arguments: the frame, the rotation needed to make it upright (0/90/180/270), front camera?
-    var frameHandler: ((CMSampleBuffer, FrameInfo) -> Void)?
+    /// Called on the main thread with every finished photo.
+    var onPhoto: ((CapturedPhoto) -> Void)?
+    /// Called on the main thread when a capture fails (the message is shown to you).
+    var onCaptureError: ((String) -> Void)?
 
     // MARK: AVFoundation objects
 
     let session = AVCaptureSession()
-    let sessionQueue = DispatchQueue(label: "coachcam.session")
+    let sessionQueue = DispatchQueue(label: "coachcam.session", qos: .userInitiated)
     private let videoQueue = DispatchQueue(label: "coachcam.video", qos: .userInitiated)
     let photoOutput = AVCapturePhotoOutput()
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -60,16 +66,14 @@ final class CameraService: NSObject, ObservableObject {
     private weak var previewLayer: AVCaptureVideoPreviewLayer?
     private(set) var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var previewRotationObservation: NSKeyValueObservation?
-    private var captureRotationObservation: NSKeyValueObservation?
-    /// How the phone is held and which camera is active; read by the analysis on other threads.
-    let frameContext = FrameContext()
-    private var lensObservation: NSKeyValueObservation?
-    var inFlightCaptures: [Int64: NSObject] = [:]   // Only touched on sessionQueue.
+    private var inFlightCaptures: [Int64: PhotoCaptureProcessor] = [:]   // Only touched on sessionQueue.
+    private var shotCounter = 0                                         // Only touched on sessionQueue.
 
     // Frame statistics (only touched on videoQueue).
-    private var frameCount = 0
-    private var statsWindowStart = CACurrentMediaTime()
-    private var lastBrightness: Double = 0
+    private var sawFirstFrame = false
+    private var framesInWindow = 0
+    private var dropsInWindow = 0
+    private var windowStart = CACurrentMediaTime()
 
     // MARK: - Starting and stopping
 
@@ -82,6 +86,7 @@ final class CameraService: NSObject, ObservableObject {
             AVCaptureDevice.requestAccess(for: .video) { granted in
                 DispatchQueue.main.async {
                     self.authorization = granted ? .authorized : .denied
+                    Log.info("Camera permission: \(granted ? "allowed" : "denied")")
                     if granted { self.startSession() }
                 }
             }
@@ -102,21 +107,19 @@ final class CameraService: NSObject, ObservableObject {
         authorization = .authorized
         sessionQueue.async {
             if !self.isConfigured {
+                let started = CACurrentMediaTime()
                 self.configureSession()
-                // Photo size must be set after the configuration is committed, once
-                // the camera's real format is active (setting it too early can crash).
+                // Photo size must be set after the configuration is committed, once the
+                // camera's real format is active (setting it too early can crash).
                 if let device = self.videoInput?.device { self.applyPhotoDimensions(for: device) }
+                Metrics.shared.mark(.cameraConfigured, ms: (CACurrentMediaTime() - started) * 1000)
             }
             self.ensureRunning(attempt: 1)
         }
     }
 
-    /// Starts the session and retries if it doesn't come up.
-    ///
-    /// When you leave the app, iOS "interrupts" the camera (reason 1) and normally resumes
-    /// it by itself when you come back. But if we ask it to start a moment before iOS has
-    /// given the camera back, startRunning() quietly does nothing. So: retry a few times, and
-    /// also try again when iOS says the interruption ended. Runs on sessionQueue.
+    /// Starts the session and retries if it doesn't come up (iOS sometimes ignores
+    /// startRunning() right after the app returns from the background). Runs on sessionQueue.
     private func ensureRunning(attempt: Int) {
         guard isConfigured else { return }
         if !session.isRunning { session.startRunning() }
@@ -131,7 +134,6 @@ final class CameraService: NSObject, ObservableObject {
             return
         }
         if session.isInterrupted && attempt >= 3 {
-            // iOS still holds the camera; interruptionEnded will call us again.
             Log.info("Waiting for iOS to hand the camera back")
             return
         }
@@ -155,9 +157,6 @@ final class CameraService: NSObject, ObservableObject {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
 
-        // SAFETY RULE for this file: many AVFoundation setters throw Objective-C exceptions
-        // (which Swift can't catch) when a value isn't supported. Every setter below is guarded
-        // by its matching "can…/is…Supported/available…" check first.
         if session.canSetSessionPreset(.photo) {
             session.sessionPreset = .photo   // Full-quality 4:3 photos.
         } else {
@@ -170,32 +169,26 @@ final class CameraService: NSObject, ObservableObject {
         }
         guard replaceInput(with: device) else { return }
 
-        // Photo output
         guard session.canAddOutput(photoOutput) else {
             Log.error("Can't add photo output")
             return
         }
         session.addOutput(photoOutput)
-        photoOutput.maxPhotoQualityPrioritization = .quality   // Always allowed (it's only a ceiling).
-        if photoOutput.isResponsiveCaptureSupported {
-            photoOutput.isResponsiveCaptureEnabled = true   // Lets you take photos back to back.
-        }
+        photoOutput.maxPhotoQualityPrioritization = .quality   // Only a ceiling; always allowed.
+        applySpeedFeatures()
 
-        // Frame output for analysis (M2). Late frames are dropped so the camera never backs up.
-        // Frame size is left to AVFoundation (deliversPreviewSizedOutputBuffers crashed build 6);
-        // SceneAnalyzer shrinks frames itself before running Vision.
+        // Frames: counted for the debug screen now, analysed from M2 on. Late frames are
+        // dropped so the camera never backs up. Frame size is left to AVFoundation.
         let wantedFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         if videoOutput.availableVideoPixelFormatTypes.contains(wantedFormat) {
             videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: wantedFormat]
-        } else {
-            Log.warn("420f frames not available; light meter will be limited")
         }
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
         if session.canAddOutput(videoOutput) {
             session.addOutput(videoOutput)
         } else {
-            Log.warn("Can't add video data output (analysis disabled)")
+            Log.warn("Can't add video data output (frame stats off)")
         }
 
         NotificationCenter.default.addObserver(self, selector: #selector(sessionRuntimeError(_:)),
@@ -206,6 +199,39 @@ final class CameraService: NSObject, ObservableObject {
                                                name: AVCaptureSession.interruptionEndedNotification, object: session)
         isConfigured = true
         Log.info("Camera configured with \(device.localizedName)")
+    }
+
+    /// Turns on zero shutter lag, responsive capture and fast capture, each only if this
+    /// camera supports it, and records what really ended up on. Call inside a configuration
+    /// block after the input is in place (support depends on the active camera).
+    private func applySpeedFeatures() {
+        var report: [String] = []
+
+        if photoOutput.isZeroShutterLagSupported {
+            photoOutput.isZeroShutterLagEnabled = true
+        }
+        report.append("Zero shutter lag: " + onOff(photoOutput.isZeroShutterLagSupported, photoOutput.isZeroShutterLagEnabled))
+
+        if photoOutput.isResponsiveCaptureSupported {
+            photoOutput.isResponsiveCaptureEnabled = true
+        }
+        report.append("Responsive capture: " + onOff(photoOutput.isResponsiveCaptureSupported, photoOutput.isResponsiveCaptureEnabled))
+
+        // Fast capture needs responsive capture to be on first.
+        if photoOutput.isResponsiveCaptureEnabled, photoOutput.isFastCapturePrioritizationSupported {
+            photoOutput.isFastCapturePrioritizationEnabled = true
+        }
+        report.append("Fast capture: " + onOff(photoOutput.isFastCapturePrioritizationSupported,
+                                               photoOutput.isFastCapturePrioritizationEnabled))
+
+        // Deliberately NOT used: deliversPreviewSizedOutputBuffers (crashed build 6) and
+        // auto-deferred delivery (would save a low-quality proxy first).
+        Log.info("Speed features — " + report.joined(separator: ", "))
+        DispatchQueue.main.async { self.featureReport = report }
+    }
+
+    private func onOff(_ supported: Bool, _ enabled: Bool) -> String {
+        supported ? (enabled ? "on" : "supported but off") : "not supported"
     }
 
     /// Picks the best camera. On the back that's the "triple camera", a virtual camera that
@@ -242,7 +268,6 @@ final class CameraService: NSObject, ObservableObject {
             session.addInput(input)
             videoInput = input
             configureDefaults(for: device)
-            observePhysicalLens(of: device)
             let options = availableLenses(for: device)
             let startZoom = displayZoom(of: device)
             DispatchQueue.main.async {
@@ -256,7 +281,7 @@ final class CameraService: NSObject, ObservableObject {
         }
     }
 
-    /// Continuous autofocus/exposure, and start at 1x (the 24mm main camera).
+    /// Continuous autofocus/exposure/white balance, and start at 1x (the main camera).
     private func configureDefaults(for device: AVCaptureDevice) {
         do {
             try device.lockForConfiguration()
@@ -273,13 +298,12 @@ final class CameraService: NSObject, ObservableObject {
         }
     }
 
-    /// Uses the largest photo size up to about 24 MP (fast, like Apple's default).
-    /// 48 MP is possible and gets its own setting later.
+    /// Uses the largest photo size up to about 24 MP (fast, and zero shutter lag works there).
     private func applyPhotoDimensions(for device: AVCaptureDevice) {
-        let limit: Int32 = 24_500_000
+        let limit: Int64 = 24_500_000
         let sizes = device.activeFormat.supportedMaxPhotoDimensions
         let best = sizes
-            .filter { Int64($0.width) * Int64($0.height) <= Int64(limit) }
+            .filter { Int64($0.width) * Int64($0.height) <= limit }
             .max { Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height) }
         if let best {
             photoOutput.maxPhotoDimensions = best
@@ -287,27 +311,12 @@ final class CameraService: NSObject, ObservableObject {
         }
     }
 
-    /// Keeps `physicalLens` up to date. At "4x", iOS may quietly use a crop of the main
-    /// camera instead of the telephoto (e.g. in low light or when too close); this shows it.
-    private func observePhysicalLens(of device: AVCaptureDevice) {
-        lensObservation = nil
-        guard device.isVirtualDevice else {
-            let name = Self.lensName(for: device)
-            DispatchQueue.main.async { self.physicalLens = name }
-            return
-        }
-        lensObservation = device.observe(\.activePrimaryConstituent, options: [.initial, .new]) { [weak self] dev, _ in
-            let name = dev.activePrimaryConstituent.map(Self.lensName(for:)) ?? "—"
-            DispatchQueue.main.async { self?.physicalLens = name }
-        }
-    }
-
     static func lensName(for device: AVCaptureDevice) -> String {
         switch device.deviceType {
-        case .builtInUltraWideCamera: return "Ultra wide 13mm"
-        case .builtInWideAngleCamera: return device.position == .front ? "Front" : "Main 24mm"
-        case .builtInTelephotoCamera: return "Telephoto 100mm"
-        case .builtInTrueDepthCamera: return "Front (TrueDepth)"
+        case .builtInUltraWideCamera: return "Ultra wide"
+        case .builtInWideAngleCamera: return device.position == .front ? "Front" : "Main"
+        case .builtInTelephotoCamera: return "Telephoto"
+        case .builtInTrueDepthCamera: return "Front"
         default: return device.localizedName
         }
     }
@@ -329,35 +338,6 @@ final class CameraService: NSObject, ObservableObject {
                 }
             }
         }
-        // Remember how the phone is held, for analysis (read from the video queue).
-        captureRotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture,
-                                                         options: [.initial, .new]) { [weak self] c, _ in
-            self?.frameContext.set(angle: c.videoRotationAngleForHorizonLevelCapture)
-        }
-        frameContext.set(isFront: device.position == .front)
-    }
-
-    // MARK: - Coordinate conversion (main thread)
-
-    /// Screen point in the preview → upright photo coordinates (0–1, top-left origin).
-    func uprightPoint(fromLayerPoint point: CGPoint) -> CGPoint? {
-        guard let layer = previewLayer else { return nil }
-        let sensor = layer.captureDevicePointConverted(fromLayerPoint: point)
-        return FrameGeometry(rotationAngle: frameContext.snapshot().angle).upright(fromSensor: sensor)
-    }
-
-    /// Upright photo coordinates → screen point in the preview.
-    func layerPoint(fromUpright point: CGPoint) -> CGPoint? {
-        guard let layer = previewLayer else { return nil }
-        let sensor = FrameGeometry(rotationAngle: frameContext.snapshot().angle).sensor(fromUpright: point)
-        return layer.layerPointConverted(fromCaptureDevicePoint: sensor)
-    }
-
-    /// Upright rect → screen rect in the preview.
-    func layerRect(fromUpright rect: CGRect) -> CGRect? {
-        guard let a = layerPoint(fromUpright: CGPoint(x: rect.minX, y: rect.minY)),
-              let b = layerPoint(fromUpright: CGPoint(x: rect.maxX, y: rect.maxY)) else { return nil }
-        return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
 
     // MARK: - Lens and zoom
@@ -367,7 +347,7 @@ final class CameraService: NSObject, ObservableObject {
         let multiplier = Self.zoomMultiplier(device)
         let minDisplay = device.minAvailableVideoZoomFactor * multiplier
         let maxDisplay = min(device.maxAvailableVideoZoomFactor, device.activeFormat.videoMaxZoomFactor) * multiplier
-        let candidates: [CGFloat] = device.position == .front ? [1, 2] : [0.5, 1, 2, 4, 8]
+        let candidates: [CGFloat] = device.position == .front ? [1] : [0.5, 1, 2, 4, 8]
         return candidates
             .filter { $0 >= minDisplay - 0.01 && $0 <= maxDisplay + 0.01 }
             .map { LensOption(zoom: $0) }
@@ -377,7 +357,7 @@ final class CameraService: NSObject, ObservableObject {
         device.videoZoomFactor * Self.zoomMultiplier(device)
     }
 
-    /// Display zoom = videoZoomFactor × this (0.5 on the triple camera). Never 0, so no bad math.
+    /// Display zoom = videoZoomFactor × this (0.5 on the triple camera). Never 0.
     static func zoomMultiplier(_ device: AVCaptureDevice) -> CGFloat {
         let m = device.displayVideoZoomFactorMultiplier
         return m > 0 ? m : 1
@@ -400,8 +380,7 @@ final class CameraService: NSObject, ObservableObject {
         return device.minAvailableVideoZoomFactor * Self.zoomMultiplier(device)
     }
 
-    /// Sets the zoom in display units (0.5, 1, 2, 4, 8…).
-    /// `smooth` animates like Apple's Camera when tapping a lens button.
+    /// Sets the zoom in display units (0.5, 1, 2, 4, 8…). `smooth` ramps like a lens tap.
     func setZoom(_ display: CGFloat, smooth: Bool) {
         sessionQueue.async {
             guard let device = self.videoInput?.device else { return }
@@ -434,6 +413,7 @@ final class CameraService: NSObject, ObservableObject {
             }
             self.session.beginConfiguration()
             let ok = self.replaceInput(with: device)
+            if ok { self.applySpeedFeatures() }
             self.session.commitConfiguration()
             if ok { self.applyPhotoDimensions(for: device) }
             DispatchQueue.main.async {
@@ -471,42 +451,53 @@ final class CameraService: NSObject, ObservableObject {
 
     // MARK: - Photo capture
 
-    /// Takes one photo and saves it to your photo library. `quality` comes from the
-    /// automatic settings (M3): .quality lets iOS apply Smart HDR / Deep Fusion.
-    func capturePhoto(quality: AVCapturePhotoOutput.QualityPrioritization = .balanced) {
+    /// Takes one photo right now. `tapTime` is `CACurrentMediaTime()` at the moment your
+    /// finger touched the shutter; every later step is timed against it.
+    /// Nothing here waits for permissions or analysis.
+    func capturePhoto(tapTime: CFTimeInterval) {
         // Read the tilt of the phone now (main thread) so the photo is rotated correctly.
         let angle = rotationCoordinator?.videoRotationAngleForHorizonLevelCapture ?? 90
         sessionQueue.async {
             // capturePhoto throws an exception if there's no live, enabled video connection.
             guard self.session.isRunning,
-                  let photoConnection = self.photoOutput.connection(with: .video),
-                  photoConnection.isEnabled, photoConnection.isActive else {
+                  let connection = self.photoOutput.connection(with: .video),
+                  connection.isEnabled, connection.isActive else {
                 Log.warn("Shutter ignored: camera not ready")
+                DispatchQueue.main.async { self.onCaptureError?("The camera isn't ready yet. Try again.") }
                 return
             }
-            let settings: AVCapturePhotoSettings
-            if self.photoOutput.availablePhotoCodecTypes.contains(.hevc) {
-                settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
-            } else {
-                settings = AVCapturePhotoSettings()
-            }
+            let useHEVC = self.photoOutput.availablePhotoCodecTypes.contains(.hevc)
+            let settings = useHEVC
+                ? AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
+                : AVCapturePhotoSettings()
             settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
-            // Must not exceed the output's maximum, or AVFoundation throws.
-            let wanted = quality
+            // Balanced keeps zero shutter lag and still lets iOS do its normal processing.
+            // It must not exceed the output's maximum, or AVFoundation throws.
+            let wanted: AVCapturePhotoOutput.QualityPrioritization = .balanced
             settings.photoQualityPrioritization =
                 wanted.rawValue <= self.photoOutput.maxPhotoQualityPrioritization.rawValue
                 ? wanted : self.photoOutput.maxPhotoQualityPrioritization
-
-            if let connection = self.photoOutput.connection(with: .video),
-               connection.isVideoRotationAngleSupported(angle) {
+            if connection.isVideoRotationAngleSupported(angle) {
                 connection.videoRotationAngle = angle
             }
 
+            self.shotCounter += 1
+            let device = self.videoInput?.device
+            var timing = ShotTiming(number: self.shotCounter, tap: tapTime)
+            timing.queued = CACurrentMediaTime()
+            timing.zeroShutterLag = self.photoOutput.isZeroShutterLagEnabled
+            timing.responsive = self.photoOutput.isResponsiveCaptureEnabled
+            timing.fastCapture = self.photoOutput.isFastCapturePrioritizationEnabled
+            timing.lens = device.map { Self.lensName(for: $0.activePrimaryConstituent ?? $0) } ?? "?"
+            timing.zoom = device.map { Double(self.displayZoom(of: $0)) } ?? 1
+
             let id = settings.uniqueID
             let processor = PhotoCaptureProcessor(
+                timing: timing,
+                hostTime: { [weak self] time in self?.hostSeconds(time) },
                 willCapture: { [weak self] in self?.flashShutter() },
                 completion: { [weak self] result in
-                    self?.handleCaptured(result)
+                    self?.finishCapture(result, fileExtension: useHEVC ? "heic" : "jpg")
                     self?.sessionQueue.async { self?.inFlightCaptures[id] = nil }
                 }
             )
@@ -515,34 +506,36 @@ final class CameraService: NSObject, ObservableObject {
         }
     }
 
-    /// Brief black flash on the viewfinder when the shutter fires.
-    func flashShutter() {
+    /// Converts a photo's timestamp to the same clock as `CACurrentMediaTime()`.
+    private func hostSeconds(_ time: CMTime) -> CFTimeInterval? {
+        guard time.isValid else { return nil }
+        let host = CMClockGetHostTimeClock()
+        let converted: CMTime
+        if let clock = session.synchronizationClock {
+            converted = CMSyncConvertTime(time, from: clock, to: host)
+        } else {
+            converted = time   // Capture timestamps use the host clock on iOS.
+        }
+        let seconds = CMTimeGetSeconds(converted)
+        return seconds.isFinite ? seconds : nil
+    }
+
+    /// Brief dimming of the viewfinder when the shutter fires.
+    private func flashShutter() {
         DispatchQueue.main.async {
             self.shutterFlash = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { self.shutterFlash = false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.shutterFlash = false }
         }
     }
 
-    /// Shows the thumbnail and saves the photo (also used by the night merge).
-    func handleCaptured(_ result: Result<Data, Error>) {
-        switch result {
-        case .failure(let error):
-            Log.error("Capture failed: \(error.localizedDescription)")
-            DispatchQueue.main.async { self.lastSaveMessage = "Capture failed" }
-        case .success(let data):
-            let thumbnail = PhotoLibrary.thumbnail(from: data, maxPixelSize: 180)
-            DispatchQueue.main.async { self.lastThumbnail = thumbnail }
-            // Permission was already asked for on the main thread when you pressed the
-            // shutter (see CameraScreen.takePhoto), so saving never shows a prompt itself.
-            Task {
-                do {
-                    try await PhotoLibrary.save(data)
-                    Log.info("Saved photo (\(data.count / 1024) KB)")
-                    await MainActor.run { self.lastSaveMessage = nil }
-                } catch {
-                    Log.error("Save failed: \(error.localizedDescription)")
-                    await MainActor.run { self.lastSaveMessage = "Couldn't save the photo" }
-                }
+    private func finishCapture(_ result: Result<(Data, ShotTiming), Error>, fileExtension: String) {
+        DispatchQueue.main.async {
+            switch result {
+            case .failure(let error):
+                Log.error("Capture failed: \(error.localizedDescription)")
+                self.onCaptureError?("The photo couldn't be taken: \(error.localizedDescription)")
+            case .success(let (data, timing)):
+                self.onPhoto?(CapturedPhoto(data: data, fileExtension: fileExtension, timing: timing))
             }
         }
     }
@@ -588,140 +581,32 @@ final class CameraService: NSObject, ObservableObject {
     }
 }
 
-// MARK: - Frames for analysis
+// MARK: - Frames (counted only, for the debug screen)
 
 extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
-        let start = CACurrentMediaTime()
-        frameCount += 1
-
-        // Cheap brightness estimate every 3rd frame (M2 replaces this with real analysis).
-        if frameCount % 3 == 0, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
-            lastBrightness = FrameMath.meanLuma(pixelBuffer)
+        if !sawFirstFrame {
+            sawFirstFrame = true
+            Metrics.shared.markFirstFrame()
         }
-        if let frameHandler {
-            let context = frameContext.snapshot()
-            var info = FrameInfo(rotationAngle: context.angle, isFrontCamera: context.isFront)
-            if let device = videoInput?.device {
-                // The physical lens in use (the virtual camera reports its first lens otherwise).
-                let lens = device.activePrimaryConstituent ?? device
-                info.lensPosition = Double(lens.lensPosition)
-                info.activeLens = lens.deviceType
-                // Field of view along the sensor's long side at the current zoom.
-                let baseFOV = Double(device.activeFormat.videoFieldOfView) * .pi / 180
-                info.horizontalFOV = 2 * atan(tan(baseFOV / 2) / Double(device.videoZoomFactor))
-                let displayZoom = Double(device.videoZoomFactor * Self.zoomMultiplier(device))
-                // iOS switches to the ultra wide for macro when you're very close at 1x+.
-                info.isMacro = device.isVirtualDevice && lens.deviceType == .builtInUltraWideCamera
-                    && displayZoom >= 0.95
-            }
-            frameHandler(sampleBuffer, info)
-        }
+        framesInWindow += 1
+        publishFrameStatsIfDue()
+    }
 
-        let workMs = (CACurrentMediaTime() - start) * 1000
+    func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        dropsInWindow += 1
+        publishFrameStatsIfDue()
+    }
+
+    private func publishFrameStatsIfDue() {
         let now = CACurrentMediaTime()
-        let elapsed = now - statsWindowStart
-        if elapsed >= 0.25 {
-            let fps = Double(frameCount) / elapsed
-            frameCount = 0
-            statsWindowStart = now
-            let device = videoInput?.device
-            stats.publish(
-                fps: fps,
-                frameMs: workMs,
-                brightness: lastBrightness,
-                iso: device?.iso ?? 0,
-                shutter: device.map { CMTimeGetSeconds($0.exposureDuration) } ?? 0,
-                // The lens actually in use (the virtual camera only reports its first lens).
-                aperture: (device?.activePrimaryConstituent ?? device)?.lensAperture ?? 0
-            )
-        }
+        let elapsed = now - windowStart
+        guard elapsed >= 1 else { return }
+        Metrics.shared.addFrameStats(fps: Double(framesInWindow) / elapsed, dropped: dropsInWindow)
+        framesInWindow = 0
+        dropsInWindow = 0
+        windowStart = now
     }
-}
-
-/// Numbers shown in the debug overlay. A separate object so that only the overlay
-/// redraws when they change, not the whole camera screen.
-final class LiveStats: ObservableObject {
-    @Published private(set) var fps: Double = 0
-    @Published private(set) var frameMs: Double = 0
-    @Published private(set) var brightness: Double = 0   // 0 = black, 1 = white
-    @Published private(set) var iso: Float = 0
-    @Published private(set) var shutter: Double = 0      // seconds
-    @Published private(set) var aperture: Float = 0      // f-number (read-only)
-
-    func publish(fps: Double, frameMs: Double, brightness: Double, iso: Float, shutter: Double, aperture: Float) {
-        DispatchQueue.main.async {
-            self.fps = fps
-            self.frameMs = frameMs
-            self.brightness = brightness
-            self.iso = iso
-            self.shutter = shutter
-            self.aperture = aperture
-        }
-    }
-}
-
-enum FrameMath {
-    /// Average brightness of the frame (0–1), sampling every 16th pixel of the Y (luma) plane.
-    static func meanLuma(_ pixelBuffer: CVPixelBuffer) -> Double {
-        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
-        guard CVPixelBufferGetPlaneCount(pixelBuffer) > 0,
-              let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return 0 }
-        let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
-        let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
-        let rowBytes = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
-        let pixels = base.assumingMemoryBound(to: UInt8.self)
-        var total = 0
-        var count = 0
-        let step = 16
-        var y = 0
-        while y < height {
-            let row = pixels + y * rowBytes
-            var x = 0
-            while x < width {
-                total += Int(row[x])
-                count += 1
-                x += step
-            }
-            y += step
-        }
-        return count > 0 ? Double(total) / Double(count) / 255.0 : 0
-    }
-}
-
-/// Thread-safe holder for "how is the phone held" and "which camera", written on the main
-/// thread and read on the video queue for every frame.
-final class FrameContext {
-    private let lock = NSLock()
-    private var angle: CGFloat = 90   // Portrait until the rotation coordinator reports.
-    private var isFront = false
-
-    func set(angle: CGFloat) {
-        lock.lock(); self.angle = angle; lock.unlock()
-    }
-
-    func set(isFront: Bool) {
-        lock.lock(); self.isFront = isFront; lock.unlock()
-    }
-
-    func snapshot() -> (angle: CGFloat, isFront: Bool) {
-        lock.lock(); defer { lock.unlock() }
-        return (angle, isFront)
-    }
-}
-/// Camera facts that travel with each frame to the analyzer.
-struct FrameInfo {
-    /// Rotation that makes the frame upright (0/90/180/270).
-    var rotationAngle: CGFloat
-    var isFrontCamera: Bool
-    /// Focus position of the lens in use: 0 = closest focus, 1 = farthest (not calibrated in metres).
-    var lensPosition: Double?
-    /// The physical lens in use.
-    var activeLens: AVCaptureDevice.DeviceType?
-    /// Horizontal field of view (along the sensor's long side) in radians, at the current zoom.
-    var horizontalFOV: Double?
-    /// True when iOS has switched to the ultra wide for a close-up (macro).
-    var isMacro = false
 }

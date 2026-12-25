@@ -12,7 +12,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"               # Swift 5 language mode: fewer strict-concurrency errors with AVFoundation.
-    MARKETING_VERSION: "0.1.0"         # Human version shown in the app.
+    MARKETING_VERSION: "0.2.0"         # Human version shown in the app.
     CURRENT_PROJECT_VERSION: "1"       # Build number; CI overrides this with the GitHub run number.
     TARGETED_DEVICE_FAMILY: "1"        # iPhone only.
 
@@ -22,7 +22,9 @@ targets:
     platform: iOS
     sources:
       - path: CoachCam
-    scheme: {}                         # Generate a shared scheme so xcodebuild -scheme works in CI.
+    scheme:                            # Shared scheme so xcodebuild -scheme works in CI.
+      testTargets:
+        - CoachCamTests
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gunveer.coachcam
@@ -38,10 +40,25 @@ targets:
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIStatusBarHidden: true
-        # Makes Documents (incl. coachcam-log.txt) visible in the Files app.
+        # Makes Documents visible in the Files app: the log and "Unsaved Photos" (photos not yet in Photos).
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
-        # Permission prompts (added now so later milestones don't churn this file).
+        # Only "add photos" access is needed: the app never reads your library.
         NSCameraUsageDescription: Coach Cam uses the camera to frame and coach your photos.
-        NSPhotoLibraryAddUsageDescription: Coach Cam saves your photos to your library.
-        NSPhotoLibraryUsageDescription: Coach Cam checks which photos you keep so it can learn your style.
+        NSPhotoLibraryAddUsageDescription: Coach Cam saves the photos you take to your library.
+
+  # Unit tests (run on the iOS Simulator in CI). Hosted by the app so @testable import works;
+  # the app shows a blank screen under tests (see CoachCamApp).
+  CoachCamTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: CoachCamTests
+    dependencies:
+      - target: CoachCam
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.gunveer.coachcam.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/CoachCam.app/CoachCam
+        BUNDLE_LOADER: $(TEST_HOST)

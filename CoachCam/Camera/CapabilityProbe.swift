@@ -101,7 +101,7 @@ enum CapabilityProbe {
         add("")
 
         add("== Permissions ==")
-        add("Photos (add): \(PhotoLibrary.name(of: PhotoLibrary.addStatus))")
+        add("Photos (add): \(SystemPhotoLibrary.statusText)")
         add("Camera: \(AVCaptureDevice.authorizationStatus(for: .video) == .authorized ? "allowed" : "not allowed")")
         add("")
 

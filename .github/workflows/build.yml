@@ -1,20 +1,19 @@
-# Builds an UNSIGNED CoachCam.ipa on a macOS runner.
-# SideStore signs it on your iPhone with your free Apple ID.
+# Builds an UNSIGNED CoachCam.ipa on a macOS runner and runs the unit tests.
+# iloader / SideStore sign it on your iPhone with your free Apple ID.
 #
-# Outputs:
-#   1. An Actions artifact (download from the run page; it comes as a .zip).
-#   2. A rolling "latest" pre-release, so you can download CoachCam.ipa
-#      straight from Safari on your iPhone.
+# Every successful build is published as its own prerelease, "Build N", with a direct link:
+#   https://github.com/GunveerBhatia/CoachCam/releases/download/build-N/CoachCam.ipa
+# Builds from main also update the rolling "latest" release.
 name: Build IPA
 
 on:
   push:
-    branches: [main]
+    branches: [main, "claude/**"]
     # Only build when app code or build config changes (docs edits don't burn minutes).
     paths:
       - "CoachCam/**"
+      - "CoachCamTests/**"
       - "project.yml"
-      - "scripts/export_yoloe.py"
       - ".github/workflows/build.yml"
   workflow_dispatch: {}   # "Run workflow" button in the Actions tab.
 
@@ -24,12 +23,39 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write   # Needed to update the "latest" release.
+  contents: write   # Needed to create releases.
 
 jobs:
+  # One-time safety net: keeps the last pre-v2 build (#18, commit 0bd4895) as the
+  # "old-coachcam" release so you can always go back. Does nothing once it exists.
+  keep-old-build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OLD_SHA: 0bd4895c7c4bc9ea54419d3472d6652937cfb7ea
+    steps:
+      - name: Create "old-coachcam" release if missing
+        run: |
+          set -euo pipefail
+          if gh release view old-coachcam -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "old-coachcam already exists"; exit 0
+          fi
+          target=$(gh release view latest -R "$GITHUB_REPOSITORY" --json targetCommitish -q .targetCommitish || echo "")
+          if [ "$target" != "$OLD_SHA" ]; then
+            echo "::error::'latest' no longer points at $OLD_SHA (it's '$target'); can't copy the old IPA."
+            exit 1
+          fi
+          gh release download latest -R "$GITHUB_REPOSITORY" -p CoachCam.ipa -D old
+          ls -l old/CoachCam.ipa
+          gh release create old-coachcam old/CoachCam.ipa -R "$GITHUB_REPOSITORY" \
+            --target "$OLD_SHA" \
+            --title "Old Coach Cam (build #18, before the v2 rewrite)" \
+            --notes "The last build before the v2 rewrite (commit 0bd4895). Install CoachCam.ipa with iloader → Import IPA to go back." \
+            --latest=false
+
   build:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -42,37 +68,13 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      # The object detector is built from vocabulary.json. It's cached, so this only
-      # re-runs (~3–5 min) when the word list or the export script changes.
-      - name: Restore object detector from cache
-        id: yoloe-cache
-        uses: actions/cache@v4
-        with:
-          path: CoachCam/Resources/Models/yoloe.mlpackage
-          key: yoloe-${{ hashFiles('CoachCam/Resources/vocabulary.json', 'scripts/export_yoloe.py') }}
-
-      - name: Set up Python (only if the detector must be rebuilt)
-        if: steps.yoloe-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Build object detector from vocabulary.json
-        if: steps.yoloe-cache.outputs.cache-hit != 'true'
-        run: |
-          # Pinned: newer torch/numpy break coremltools' PyTorch converter.
-          pip install "torch==2.5.1" "torchvision==0.20.1" "numpy==1.26.4" "coremltools==8.3.0"
-          pip install "ultralytics>=8.4,<8.5"
-          pip install "numpy==1.26.4"
-          python scripts/export_yoloe.py
-
       - name: Install XcodeGen
         run: brew install xcodegen
 
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build (no code signing)
+      - name: Build for iPhone (no code signing)
         run: |
           set -o pipefail
           xcodebuild \
@@ -89,10 +91,31 @@ jobs:
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             build
 
+      - name: Run unit tests (iOS Simulator)
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          phones = [d for runtime, ds in devices.items() if "iOS" in runtime for d in ds if d["name"].startswith("iPhone")]
+          print(phones[-1]["udid"] if phones else "")
+          ')
+          if [ -z "$UDID" ]; then echo "::error::No iPhone simulator available"; exit 1; fi
+          echo "Testing on simulator $UDID"
+          xcodebuild \
+            -project CoachCam.xcodeproj \
+            -scheme CoachCam \
+            -destination "id=$UDID" \
+            -derivedDataPath build-tests \
+            -quiet \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
       - name: Package .ipa
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/CoachCam.app Payload/
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Payload/CoachCam.app/Info.plist
           zip -qry CoachCam.ipa Payload
           ls -lh CoachCam.ipa
 
@@ -104,7 +127,22 @@ jobs:
           retention-days: 14
           compression-level: 0   # .ipa is already zipped
 
-      - name: Update "latest" release
+      - name: Publish "Build N" prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.run_number }}
+        run: |
+          gh release delete "build-$N" --cleanup-tag --yes || true
+          gh release create "build-$N" CoachCam.ipa \
+            --prerelease \
+            --latest=false \
+            --target "${{ github.sha }}" \
+            --title "Build $N (${{ github.ref_name }})" \
+            --notes "Build $N from ${{ github.ref_name }} at ${{ github.sha }}. Direct download: https://github.com/${{ github.repository }}/releases/download/build-$N/CoachCam.ipa — install with iloader → Import IPA. The app shows this number in Settings → Build."
+          echo "IPA: https://github.com/${{ github.repository }}/releases/download/build-$N/CoachCam.ipa"
+
+      - name: Update "latest" release (main only)
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -113,4 +151,4 @@ jobs:
             --prerelease \
             --target "${{ github.sha }}" \
             --title "Latest build #${{ github.run_number }}" \
-            --notes "Built from ${{ github.sha }}. Download CoachCam.ipa and install it with SideStore."
+            --notes "Built from ${{ github.sha }}. Download CoachCam.ipa and install it with iloader."
