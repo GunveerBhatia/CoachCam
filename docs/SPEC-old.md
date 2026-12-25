@@ -1,3 +1,5 @@
+> **Superseded.** The current spec is [/SPEC.md](../SPEC.md). Where this file conflicts with it, SPEC.md wins. Kept for the photography research notes only.
+
 # Coach Cam — Product Spec
 
 The source of truth for *what* the app does and the photography knowledge behind it.
