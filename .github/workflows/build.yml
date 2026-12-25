@@ -107,9 +107,9 @@ jobs:
             -scheme CoachCam \
             -destination "id=$UDID" \
             -derivedDataPath build-tests \
-            -quiet \
             CODE_SIGNING_ALLOWED=NO \
-            test
+            test 2>&1 | tee test.log | grep -E "Test Case .*(passed|failed)|Executed [0-9]+ test|error:"
+          # grep fails the step if no test results were printed at all.
 
       - name: Package .ipa
         run: |
