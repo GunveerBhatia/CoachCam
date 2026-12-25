@@ -99,14 +99,15 @@ You only do these once. They stay on across reinstalls.
 ## Part 3 — Install or update Coach Cam (iloader, PC + USB)
 
 1. On your PC, wait for the newest build in **Actions** to show a green check.
-2. Download the newest `.ipa`:
-   **<https://github.com/GunveerBhatia/CoachCam/releases/download/latest/CoachCam.ipa>**
-   (or open the repo → **Releases** → **Latest build #N** → **CoachCam.ipa**).
+2. Download the `.ipa` for the build Claude names, e.g. build 19:
+   **<https://github.com/GunveerBhatia/CoachCam/releases/download/build-19/CoachCam.ipa>**
+   (or open the repo → **Releases** → **Build N** → **CoachCam.ipa**). Each build has its own
+   number. To go back to the old app, use the **old-coachcam** release.
 3. Plug in your iPhone and unlock it.
 4. Open **iloader** → select your iPhone → **Import IPA** → choose the `CoachCam.ipa` you
    just downloaded. Wait until it says it's done.
-5. Open **Coach Cam** on the phone and check that the **Build** number matches the "#N" on
-   the release. In M1 and later, the build number is in **Settings** (gear icon) → **About**.
+5. Open **Coach Cam** on the phone and check that the **Build** number matches the N of the
+   release: tap **More** (•••) → **About** → **Build**.
 
 Installing over the old version **keeps your settings, log and data**.
 
