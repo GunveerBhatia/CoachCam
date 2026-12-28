@@ -83,7 +83,7 @@ final class PhotoStore: ObservableObject {
         self.framedDirectory = framedDirectory
             ?? directory.deletingLastPathComponent().appendingPathComponent("Framed", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: framedDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: self.framedDirectory, withIntermediateDirectories: true)
         reload()
     }
 
