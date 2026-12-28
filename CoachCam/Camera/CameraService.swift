@@ -91,6 +91,9 @@ final class CameraService: NSObject, ObservableObject {
     // Frame statistics (only touched on videoQueue).
     private var sawFirstFrame = false
     private var framesInWindow = 0
+    /// Zoom label updates (video queue only).
+    private var publishedZoom: CGFloat = 0
+    private var lastZoomPublish = 0.0
     private var dropsInWindow = 0
     private var windowStart = CACurrentMediaTime()
 
@@ -880,9 +883,6 @@ extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate {
         dropsInWindow += 1
         publishFrameStatsIfDue()
     }
-
-    private var publishedZoom: CGFloat = 0
-    private var lastZoomPublish = 0.0
 
     /// Keeps `zoom` (for the zoom label) in step while the guide zooms, ten times a second at most.
     private func publishZoomIfChanged(_ z: CGFloat) {
