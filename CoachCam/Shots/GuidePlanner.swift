@@ -30,8 +30,8 @@ struct GuidePlanner {
 
         var words: String {
             switch self {
-            case .left: return "Move left"
-            case .right: return "Move right"
+            case .left: return "Turn left"
+            case .right: return "Turn right"
             case .up: return "Tilt up"
             case .down: return "Tilt down"
             case .closer: return "Step closer"

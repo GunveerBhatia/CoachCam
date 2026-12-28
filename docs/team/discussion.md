@@ -253,3 +253,15 @@ tracking first, smooth, one lock haptic + sound). Code: `Shots/SmartCamera.swift
 `ShotPlannerTests.swift`.
 Honest gaps: no "level" cue yet; leading lines and colour contrast aren't measured (brightness
 contrast only); all tracking numbers come from simulation, not a phone.
+
+## Build 32 review — Everyday user
+
+**APPROVE for the owner's test.** Tap a little picture or tap the person, follow the arrow, the frame turns amber with a click, press the button. I'd get that with no explanation. The line stops short of the subject, words sit on the side away from them, and the X sits where flip was. Nothing important is covered.
+Nothing blocks. Nice-to-haves:
+1. **"Move left" sounds like walking.** You only need to turn the phone. Change it to "Turn left" / "Turn right", and keep "Step closer" / "Step back" for walking. **Designer:** with "Tilt up" in the mix, these cues use three different verbs. Pick turn, tilt and step, and use only those.
+2. **Picks vs. last photo:** three thumbnails sit right above my last-photo square. On day one I may tap a pick expecting my photo. Watch for this on the phone. If the owner mixes them up, give the picks a thin rounded tray.
+3. **Tap to focus now starts a guide.** Every iPhone user taps to focus. Here the options vanish and an X appears. That's fine if it's what I tapped. Check in the log that the owner doesn't back out with X straight away.
+4. **iOS developer:** the "1.4×" readout at the bottom during a guide is a number I don't need while lining up. It can sit over feet in full-body shots. Hide it while guiding and show it only after the lock.
+5. Pinch does nothing while guiding, and nothing tells you why. Either let a pinch end the guide, or ignore it. Just don't let it feel broken.
+6. The toast "Part of the shot was off screen, so you got the whole view" is clear but long. Try "Got the whole view. Part was off screen."
+7. Settings: "Share log" at the top is right for testing. Move it to the debug screen before any non-test build.

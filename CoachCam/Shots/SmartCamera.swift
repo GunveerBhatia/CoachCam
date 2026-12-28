@@ -226,7 +226,7 @@ final class SmartCamera: ObservableObject {
         if GuidePlanner.whole(g.frame) {
             return (g.frame.intersection(CGRect(x: 0, y: 0, width: 1, height: 1)), nil)
         }
-        return (nil, "Part of the shot was off screen, so you got the whole view")
+        return (nil, "Got the whole view. Part was off screen.")
     }
 
     /// Every photo counts for the repeat rule, so hands-free doesn't copy what you just took.

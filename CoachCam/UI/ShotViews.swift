@@ -54,11 +54,13 @@ struct GuideOverlay: View {
                                       y: subject.midY < geo.size.height / 2 ? geo.size.height * 0.8 : geo.size.height * 0.2)
                             .transition(.opacity)
                     }
-                    Text(zoomText(camera.zoom))
+                    if g.locked {
+                        Text(zoomText(camera.zoom))
                         .font(.footnote.weight(.semibold).monospacedDigit())
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(Theme.chipBackground, in: Capsule())
                         .position(x: geo.size.width / 2, y: geo.size.height - 24)
+                    }
                 }
                 .foregroundStyle(.white)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: words(g))
