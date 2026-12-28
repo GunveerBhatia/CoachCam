@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var camera: CameraService
     @ObservedObject var store: PhotoStore
+    let auto: AutoController
     @State private var showDebug = false
     @Environment(\.dismiss) private var dismiss
 
@@ -44,7 +45,7 @@ struct SettingsView: View {
                 }
             }
             .navigationDestination(isPresented: $showDebug) {
-                DebugScreen(camera: camera)
+                DebugScreen(camera: camera, auto: auto)
             }
         }
         .tint(Theme.accent)
