@@ -20,6 +20,8 @@ final class ReplayTests: XCTestCase {
     struct Outcome {
         var fired: [Double] = []
         var lastShots: [Shot] = []
+        /// Why each frame waited (for failure messages).
+        var trace: [String] = []
     }
 
     /// Runs `seconds` of frames at 8 per second. `make(t)` gives the scene at time t.
@@ -44,7 +46,12 @@ final class ReplayTests: XCTestCase {
             let input = CaptureDecider.Inputs.make(shot: shot, time: t, rotationRate: f.rotation,
                                                    sharpness: f.sharpness * (1 + rng.gaussian() * 0.05),
                                                    fingerprint: f.fingerprint, paused: false)
-            if decider.evaluate(input).decision == .capture { out.fired.append(t) }
+            let result = decider.evaluate(input)
+            if result.decision == .capture { out.fired.append(t) }
+            let tm = result.terms
+            out.trace.append(String(format: "%.2f %@ m%.2f ph%.2f sh%.2f st%.2f fr%.1f sp%.2f f%@", t,
+                                    String(describing: result.decision), result.meter, tm.phone, tm.sharp, tm.still,
+                                    tm.framing, shot?.main.speed ?? -1, shot?.frame.map { String(format: "%.2f", $0.minY) } ?? "nil"))
             out.lastShots = planner.shots
         }
         return out
@@ -97,7 +104,7 @@ final class ReplayTests: XCTestCase {
         }
         XCTAssertFalse(r.fired.contains { $0 < 2 }, "fired while walking: \(r.fired)")
         XCTAssertFalse(r.fired.isEmpty, "never fired after stopping")
-        XCTAssertLessThanOrEqual(r.fired.first ?? 99, 3.6)
+        XCTAssertLessThanOrEqual(r.fired.first ?? 99, 3.6, r.trace.filter { ($0.split(separator: " ").first.flatMap { Double($0) } ?? 0) >= 1.9 }.prefix(20).joined(separator: " | "))
     }
 
     /// Low light: absolute sharpness is low and noisy, but steady. Must still fire.
