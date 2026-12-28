@@ -90,7 +90,17 @@ final class FrameRendererTests: XCTestCase {
 /// stored for Revert. Only a real iPhone can prove the Revert button itself.
 final class PhotosFramedSaveIntegrationTests: XCTestCase {
     func testFramedPhotoIsOneItemWithOriginalForRevert() async throws {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        // The workflow grants access with simctl; asking reads the real answer (the plain status
+        // can be stale). Ten-second limit so a permission prompt can never hang CI.
+        let status: PHAuthorizationStatus = await withCheckedContinuation { cont in
+            let once = Once()
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { s in
+                if once.claim() { cont.resume(returning: s) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 10) {
+                if once.claim() { cont.resume(returning: PHPhotoLibrary.authorizationStatus(for: .readWrite)) }
+            }
+        }
         guard status == .authorized else {
             return XCTFail("Photos access wasn't granted on the CI simulator (status \(status.rawValue)); the workflow must run simctl privacy grant")
         }
@@ -123,5 +133,17 @@ final class PhotosFramedSaveIntegrationTests: XCTestCase {
             asset.requestContentEditingInput(with: o) { input, _ in cont.resume(returning: input) }
         }
         XCTAssertEqual(input?.adjustmentData?.formatIdentifier, FrameRenderer.formatIdentifier)
+    }
+}
+
+/// Lets exactly one of several callbacks through.
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if done { return false }
+        done = true
+        return true
     }
 }
