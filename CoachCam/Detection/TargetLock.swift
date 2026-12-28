@@ -16,6 +16,12 @@ import CoreGraphics
 /// - It's found again only by something of the same kind, about the same size, that looks
 ///   like it and is near where it should be. If two things match about equally (two similar
 ///   signs), it refuses both and keeps looking, rather than guess.
+/// - Look-alikes: while tracking, it remembers seeing something of the same kind that looks
+///   alike nearby (two people in similar tops). For a while after that, it's only found again
+///   right where it should be (within `closeFind` of its narrow side), so the look-alike next
+///   to it can never take over while yours is hidden.
+/// - What it looks like adapts slowly (per second, not per frame), and never away from how it
+///   looked when you picked it, so something slowly covering it isn't learned.
 /// - Every loss, refusal and recovery is reported in `events`, for the shot log.
 ///
 /// Pure logic, covered by unit tests.
@@ -29,6 +35,8 @@ struct TargetLock {
         case refusedJump
         case refusedLookalikes(Int)
         case refusedDifferent
+        /// Something that looks alike was seen next to it (re-finding gets stricter).
+        case lookalikeNearby
     }
 
     struct Config {
@@ -53,8 +61,13 @@ struct TargetLock {
         /// while yours is hidden.
         var maxSearchRadius: CGFloat = 1.2
         var lostAfter = 1.0
-        /// How fast what it looks like adapts while tracking well (lighting, pose).
-        var appearanceLearning: Float = 0.08
+        /// How fast what it looks like adapts while tracking well (lighting, pose), per second.
+        var appearanceLearning: Float = 0.1
+        /// Look-alikes within this many box sizes are remembered…
+        var lookalikeArea: CGFloat = 3
+        /// …for this long; meanwhile it's only found within `closeFind` × its narrow side.
+        var lookalikeMemory = 10.0
+        var closeFind: CGFloat = 0.3
     }
 
     var config = Config()
@@ -68,11 +81,16 @@ struct TargetLock {
     private(set) var reseed: CGRect?
     private(set) var events: [Event] = []
     private var unsureSince: Double?
+    /// What it looked like when you picked it: learning never drifts away from this.
+    private(set) var anchor: [Float]?
+    private var lastLearn: Double?
+    private var lookalikeSeen: Double?
 
     init(kind: SubjectKind, rect: CGRect, appearance: [Float]?, config: Config = Config()) {
         self.kind = kind
         self.rect = rect
         self.appearance = appearance
+        self.anchor = appearance
         self.config = config
     }
 
@@ -88,7 +106,7 @@ struct TargetLock {
     }
 
     mutating func setAppearance(_ a: [Float]?) {
-        if appearance == nil { appearance = a }
+        if appearance == nil { appearance = a; anchor = a }
     }
 
     /// The camera zoomed from `from` to `to` (display zoom): everything grows about the centre.
@@ -127,7 +145,7 @@ struct TargetLock {
         case .unsure, .lost:
             // The tracker may recover by itself, but only with a box that clearly looks like it.
             // (A plain subject with no pattern to compare needs a very sure tracker instead.)
-            if let box, near(box, time: time), sizeOK(box) {
+            if let box, near(box, time: time), sizeOK(box), closeEnough(box, time: time) {
                 if let similarity, similarity >= config.findSimilarity, confidence >= config.minTrackerConfidence {
                     found(box, how: String(format: "tracker, looks %.0f%% alike", similarity * 100), time: time)
                 } else if similarity == nil, appearanceUnknown, confidence >= 0.7 {
@@ -141,10 +159,21 @@ struct TargetLock {
     /// The detector's results for one analysed frame: (box, kind, similarity to the subject).
     mutating func detections(_ list: [(box: CGRect, kind: SubjectKind, similarity: Double?)], time: Double) {
         guard status != .tracking else {
-            // While tracking, nothing to do (the detector is too slow to steer by).
+            // While tracking the detector is too slow to steer by; it only watches for look-alikes.
+            let unit = max(size(rect), 0.02)
+            let alike = list.contains { d in
+                d.kind == kind && d.box.iou(rect) < 0.3
+                    && d.box.center.distance(to: rect.center) >= 0.6 * narrow(rect)
+                    && d.box.center.distance(to: rect.center) <= config.lookalikeArea * unit
+                    && (d.similarity ?? (appearanceUnknown ? 1 : 0)) >= config.findSimilarity - config.lookalikeMargin
+            }
+            if alike {
+                if !wary(time) { events.append(.lookalikeNearby) }
+                lookalikeSeen = time
+            }
             return
         }
-        let nearby = list.filter { $0.kind == kind && sizeOK($0.box) && near($0.box, time: time) }
+        let nearby = list.filter { $0.kind == kind && sizeOK($0.box) && near($0.box, time: time) && closeEnough($0.box, time: time) }
         let matches = nearby
             .compactMap { d -> (box: CGRect, score: Double, similarity: Double)? in
                 // A plain subject (no pattern to compare) is only found if it's the one thing there.
@@ -167,10 +196,15 @@ struct TargetLock {
         found(best.box, how: String(format: "detector, looks %.0f%% alike", best.similarity * 100), time: time)
     }
 
-    /// Learn what it looks like now (only while tracking well).
-    mutating func learnAppearance(_ a: [Float], similarity: Double) {
+    /// Learn what it looks like now (only while tracking well, slowly, and never away from
+    /// how it looked when picked).
+    mutating func learnAppearance(_ a: [Float], similarity: Double, time: Double) {
+        defer { lastLearn = time }
         guard status == .tracking, similarity >= config.findSimilarity, let old = appearance, old.count == a.count else { return }
-        let k = config.appearanceLearning
+        if let anchor, let s = Appearance.similarity(anchor, a), s < config.findSimilarity { return }
+        let dt = Float(min(0.5, max(0, time - (lastLearn ?? time))))
+        let k = min(0.5, config.appearanceLearning * dt)
+        guard k > 0 else { return }
         appearance = zip(old, a).map { $0 * (1 - k) + $1 * k }
     }
 
@@ -200,6 +234,17 @@ struct TargetLock {
     }
 
     private func size(_ r: CGRect) -> CGFloat { max(r.width, r.height) }
+    private func narrow(_ r: CGRect) -> CGFloat { max(min(r.width, r.height), 0.02) }
+
+    /// A look-alike was seen nearby recently.
+    private func wary(_ time: Double) -> Bool {
+        lookalikeSeen.map { time - $0 <= config.lookalikeMemory } ?? false
+    }
+
+    /// With a look-alike around, only right where it should be.
+    private func closeEnough(_ box: CGRect, time: Double) -> Bool {
+        !wary(time) || box.center.distance(to: rect.center) <= config.closeFind * narrow(rect)
+    }
 
     /// No usable pattern for this subject (plain, flat, or not measured).
     private var appearanceUnknown: Bool {
@@ -210,7 +255,12 @@ struct TargetLock {
     private func isJump(_ box: CGRect, phoneShift: CGVector) -> Bool {
         // Near where it was, or near where the phone's turn moved it: either is fine.
         let predicted = rect.offsetBy(dx: phoneShift.dx, dy: phoneShift.dy)
-        let move = min(box.center.distance(to: rect.center), box.center.distance(to: predicted.center)) / max(size(rect), 0.02)
+        // Sideways in widths, up and down in heights (a person's height mustn't excuse sliding
+        // onto the person next to them).
+        func steps(_ from: CGRect) -> CGFloat {
+            max(abs(box.midX - from.midX) / max(from.width, 0.03), abs(box.midY - from.midY) / max(from.height, 0.03))
+        }
+        let move = min(steps(rect), steps(predicted))
         let growth = max(box.width / max(rect.width, 1e-4), rect.width / max(box.width, 1e-4),
                          box.height / max(rect.height, 1e-4), rect.height / max(box.height, 1e-4))
         return move > config.maxJump || growth > config.maxGrowth

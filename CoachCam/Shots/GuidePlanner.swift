@@ -112,6 +112,9 @@ struct GuidePlanner {
         var target = input.zoom * config.fill / max(size, 0.01)
         target = min(target, input.zoom * fitFactor(f))
         target = min(max(target, input.floorZoom), input.maxZoom)
+        // Once lined up, hold the zoom (a photo mid-zoom would be framed off); zooming out to
+        // keep it on screen is still allowed.
+        if locked { target = min(target, input.zoom) }
         if input.lost { target = max(input.floorZoom, input.zoom / 1.3) }        // Lost: widen the view to find it.
         else if !input.tracking { target = input.zoom }                         // Unsure: hold still.
         var next = input.zoom

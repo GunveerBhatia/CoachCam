@@ -276,6 +276,63 @@ final class GuideTrackingTests: XCTestCase {
         XCTAssertGreaterThan(run.finalRect.iou(run.finalTruth), 0.5, "switched to the twin: \(run.finalRect) vs \(run.finalTruth)")
     }
 
+    /// Two people in similar tops side by side; yours steps behind the other one.
+    func testALookalikeOneWidthAwayNeverTakesOver() {
+        let target = targets[2]
+        let twin = target.subject.offsetBy(dx: target.subject.width, dy: 0)
+        let run = simulate(
+            subject: target.subject, frame: target.frame, seconds: 7,
+            tracker: { t, truth in t >= 2 && t < 5.5 ? (nil, 0, nil) : (truth, 0.9, 0.9) },
+            detections: { t, cam in
+                var list: [(box: CGRect, kind: SubjectKind, similarity: Double?)] = [(cam.view(twin), .person, 0.95)]
+                if t < 2 || t >= 5.5 { list.append((cam.view(target.subject), .person, 0.92)) }
+                return list
+            })
+        XCTAssertTrue(run.events.contains(.lookalikeNearby), "\(run.events)")
+        XCTAssertTrue(run.events.contains(.lost), "\(run.events)")
+        XCTAssertGreaterThan(run.finalRect.iou(run.finalTruth), 0.5, "switched to the twin: \(run.finalRect) vs \(run.finalTruth)")
+    }
+
+    func testAfterSeeingALookalikeOnlyAnExactSpotCounts() {
+        var lock = TargetLock(kind: .person, rect: CGRect(x: 0.45, y: 0.3, width: 0.1, height: 0.3),
+                              appearance: [Float](repeating: 1, count: 36))
+        lock.detections([(CGRect(x: 0.56, y: 0.3, width: 0.1, height: 0.3), .person, 0.9)], time: 0)
+        XCTAssertTrue(lock.takeEvents().contains(.lookalikeNearby))
+        lock.trackerStep(box: nil, confidence: 0, similarity: nil, time: 1)
+        // The tracker "recovers" onto the neighbour: refused.
+        lock.trackerStep(box: CGRect(x: 0.53, y: 0.3, width: 0.1, height: 0.3), confidence: 0.9, similarity: 0.95, time: 1.1)
+        XCTAssertNotEqual(lock.status, .tracking)
+        // The detector sees the neighbour alone: refused.
+        lock.detections([(CGRect(x: 0.53, y: 0.3, width: 0.1, height: 0.3), .person, 0.95)], time: 1.2)
+        XCTAssertNotEqual(lock.status, .tracking)
+        // Yours, right where it should be: found.
+        lock.detections([(CGRect(x: 0.46, y: 0.3, width: 0.1, height: 0.3), .person, 0.9)], time: 1.3)
+        XCTAssertEqual(lock.status, .tracking)
+    }
+
+    func testSlidingSidewaysOntoTheNextPersonIsAJump() {
+        var lock = TargetLock(kind: .person, rect: CGRect(x: 0.4, y: 0.2, width: 0.1, height: 0.5), appearance: nil)
+        // 0.08 sideways = 0.8 of a width (only 0.16 of the height).
+        lock.trackerStep(box: CGRect(x: 0.48, y: 0.2, width: 0.1, height: 0.5), confidence: 0.9, similarity: nil, time: 0.03)
+        XCTAssertTrue(lock.takeEvents().contains(.refusedJump))
+    }
+
+    func testAppearanceLearnsSlowlyAndNeverFromSomethingElse() {
+        var rng = SeededRandom(seed: 8)
+        let mine = Appearance.signature(cells: (0..<36).map { _ in 60 + rng.next() * 120 })!
+        let other = Appearance.signature(cells: (0..<36).map { _ in 60 + rng.next() * 120 })!
+        var lock = TargetLock(kind: .object, rect: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2), appearance: mine)
+        // An occluder slowly creeping in, reported as "looking alike" by a drifting tracker for 3 s.
+        for k in 0..<180 { lock.learnAppearance(other, similarity: 0.8, time: Double(k) / 60) }
+        XCTAssertGreaterThan(Appearance.similarity(lock.appearance!, mine) ?? 0, 0.99, "learned the occluder")
+        // Its own look, slightly changed (light): learned, but only by about 10% a second.
+        var jitter: [Double] = []
+        for _ in 0..<36 { jitter.append((rng.next() - 0.5) * 0.6) }
+        let lit = Appearance.signature(cells: zip(mine, jitter).map { Double($0) * 40 + 128 + $1 * 40 })!
+        for k in 0..<60 { lock.learnAppearance(lit, similarity: 0.9, time: 3 + Double(k) / 60) }
+        XCTAssertNotEqual(lock.appearance!, mine)
+    }
+
     func testTwoEquallyLikelyMatchesAreBothRefused() {
         var lock = TargetLock(kind: .object, rect: CGRect(x: 0.45, y: 0.45, width: 0.1, height: 0.1),
                               appearance: [Float](repeating: 1, count: 36))

@@ -32,6 +32,8 @@ final class SubjectTracker {
         var ms: Double
         /// The tracker restarted from a seed on this frame.
         var seeded: Bool
+        /// Which start/reseed this result belongs to (older ones are dropped).
+        var generation = 0
     }
 
     /// Called on the main thread.
@@ -45,6 +47,9 @@ final class SubjectTracker {
     private var subjectAppearance: [Float]?
     private var minInterval = 0.0
     private var lastStart = 0.0
+    /// Bumped on every start, reseed and stop, so a frame already being tracked for the old
+    /// subject (or the old seed) never reaches the app.
+    private var generation = 0
 
     // Only touched on `queue`.
     private let downscaler = FrameDownscaler()
@@ -60,12 +65,13 @@ final class SubjectTracker {
         active = true
         pendingSeed = box
         subjectAppearance = nil
+        generation += 1
         lock.unlock()
     }
 
     /// Restart from `box` (it was found again after being lost).
     func reseed(box: CGRect) {
-        lock.lock(); pendingSeed = box; lock.unlock()
+        lock.lock(); pendingSeed = box; generation += 1; lock.unlock()
     }
 
     /// At most this many tracked frames per second (0 = every frame). Lowered when the phone is hot.
@@ -82,6 +88,7 @@ final class SubjectTracker {
         lock.lock()
         active = false
         pendingSeed = nil
+        generation += 1
         lock.unlock()
         queue.async {
             self.request = nil
@@ -97,6 +104,7 @@ final class SubjectTracker {
         let seed = go ? pendingSeed : nil
         if seed != nil { pendingSeed = nil }
         let reference = subjectAppearance
+        let myGeneration = generation
         lock.unlock()
         guard go, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
@@ -107,7 +115,13 @@ final class SubjectTracker {
             self.lock.lock(); self.busy = false; let stillActive = self.active; self.lock.unlock()
             guard stillActive, var result else { return }
             result.ms = ms
-            DispatchQueue.main.async { self.onResult?(result) }
+            result.generation = myGeneration
+            DispatchQueue.main.async {
+                // Checked again on arrival: a start, reseed or stop may have happened meanwhile.
+                self.lock.lock(); let current = self.generation; self.lock.unlock()
+                guard result.generation == current else { return }
+                self.onResult?(result)
+            }
         }
     }
 
@@ -125,21 +139,29 @@ final class SubjectTracker {
             request = makeRequest(seed)
             lastBox = seed
             seeded = true
+            lastAngle = geometry.angle   // A new seed belongs to the current orientation.
         } else if let box = lastBox, request != nil, lastZoom > 0, abs(zoom / lastZoom - 1) > 0.002 {
             // The camera zoomed since the last frame: grow the box with it and restart from there.
             let grown = TargetLock.zoomed(box, by: zoom / lastZoom)
             request = makeRequest(grown)
             lastBox = grown
         }
+        var turned = false
         if lastAngle >= 0, lastAngle != geometry.angle {
-            // You turned the phone sideways: the old box means nothing now.
+            // You turned the phone sideways: the old box means nothing now. Report it (with no
+            // box) so the guide ends instead of freezing on a stale box.
             request = nil
             lastBox = nil
+            turned = true
         }
         lastAngle = geometry.angle
         lastZoom = zoom
 
-        guard let request else { return nil }
+        guard let request else {
+            return turned ? Result(time: info.time, box: nil, confidence: 0, appearance: nil, similarity: nil,
+                                   zoom: zoom, previousZoom: previousZoom, angle: geometry.angle,
+                                   fovX: info.fovX, fovY: info.fovY, ms: 0, seeded: false) : nil
+        }
         if seeded {
             let a = luma.flatMap { appearance(of: request.inputObservation.boundingBox, luma: $0, geometry: geometry) }
             return Result(time: info.time, box: lastBox, confidence: 1, appearance: a, similarity: 1,

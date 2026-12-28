@@ -281,6 +281,9 @@ final class SmartCamera: ObservableObject {
         var trackerMs = 0.0
         var trackerSteps = 0
         var lastPerfLog: Double
+        var lastTrackTime = 0.0
+        var lastTrackWall = CACurrentMediaTime()
+        var quiet = false
         var lastAppearancePush = 0.0
         var followUntil: Double
         var lastPublish = 0.0
@@ -345,9 +348,11 @@ final class SmartCamera: ObservableObject {
         tracker.stop()
         analyzer.setWantAppearance(false)
         let now = CACurrentMediaTime()
-        guidesEnded += 1
-        let lockedFast = s.firstLock.map { $0 - s.startTime < 3 } ?? false
-        if lockedFast { guidesLockedFast += 1 }
+        // Only guides that tracked a subject count toward the 3-second goal.
+        if !s.isScene {
+            guidesEnded += 1
+            if s.firstLock.map({ $0 - s.startTime < 3 }) ?? false { guidesLockedFast += 1 }
+        }
         let lockText = s.firstLock.map { String(format: "locked after %.2f s", $0 - s.startTime) }
             ?? String(format: "never locked (%.1f s)", now - s.startTime)
         shotLog.add(String(format: "GUIDE #%d ended (%@): %@ · losses %d · refused: %d jumps, %d look-alikes, %d different-looking · lens changes %d · zoom %.1f×→%.1f× · tracker %.0f ms avg over %d frames",
@@ -368,6 +373,9 @@ final class SmartCamera: ObservableObject {
 
     private func handleTrack(_ r: SubjectTracker.Result) {
         guard running, var s = session, !s.isScene else { return }
+        s.lastTrackTime = r.time
+        s.lastTrackWall = CACurrentMediaTime()
+        s.quiet = false
         if s.angle >= 0, r.angle != s.angle {
             endGuide(reason: "phone turned sideways", restoreZoom: false)
             return
@@ -406,7 +414,7 @@ final class SmartCamera: ObservableObject {
                                phoneShift: CGVector(dx: shift.dx, dy: shift.dy))
             if s.lock.status == .tracking, let box = r.box {
                 s.gyro.learn(raw: raw, observed: (dx: Double(box.midX - before.midX), dy: Double(box.midY - before.midY)))
-                if let a = r.appearance, let sim = r.similarity { s.lock.learnAppearance(a, similarity: sim) }
+                if let a = r.appearance, let sim = r.similarity { s.lock.learnAppearance(a, similarity: sim, time: r.time) }
                 if r.time - s.lastAppearancePush > 0.5 {
                     s.lastAppearancePush = r.time
                     tracker.setSubjectAppearance(s.lock.appearance)
@@ -468,7 +476,6 @@ final class SmartCamera: ObservableObject {
         guard var s = session else { return }
         s.locked = true
         s.lockCount += 1
-        s.firstLock = time
         session = s
         LockFeedback.shared.locked(sound: lockSound)
         shotLog.add("LOCKED at once (the whole scene)")
@@ -507,6 +514,8 @@ final class SmartCamera: ObservableObject {
                 s.refusedLookalikes += 1
                 totalRefused += 1
                 shotLog.add("  REFUSED \(n) look-alikes: can't tell which is yours, still looking")
+            case .lookalikeNearby:
+                shotLog.add("  look-alike seen next to it: only finding it again right where it should be")
             case .refusedDifferent:
                 s.refusedDifferent += 1
                 totalRefused += 1
@@ -552,8 +561,19 @@ final class SmartCamera: ObservableObject {
             publishShots()
         }
 
-        // Guide: the detector can find the subject again after it was lost.
-        if var s = session, !s.isScene, s.lock.status != .tracking {
+        // Guide: the detector can find the subject again after it was lost (and, while
+        // tracking, watches for look-alikes next to it).
+        if var s = session, !s.isScene {
+            // The tracker went quiet (turned sideways, stalled): don't trust a stale box.
+            let now = CACurrentMediaTime()
+            var quietTime: Double?
+            if s.lock.status != .lost, now - s.lastTrackWall > 0.5 {
+                let t = s.lastTrackTime + (now - s.lastTrackWall)
+                s.lock.trackerStep(box: nil, confidence: 0, similarity: nil, time: t)
+                if s.lock.status == .unsure, !s.quiet { shotLog.add("  tracker went quiet for 0.5 s") }
+                s.quiet = true
+                quietTime = t
+            }
             let appearance = s.lock.appearance
             s.lock.detections(observation.candidates.map { c in
                 (box: c.box, kind: c.kind, similarity: appearance.flatMap { a in c.appearance.flatMap { Appearance.similarity(a, $0) } })
@@ -561,6 +581,7 @@ final class SmartCamera: ObservableObject {
             if let seed = s.lock.takeReseed() { tracker.reseed(box: seed) }
             log(s.lock.takeEvents(), session: &s)
             session = s
+            if let quietTime, let zoom = camera?.zoom { step(time: quietTime, zoom: zoom) }
         }
 
         let shot = guideShot
