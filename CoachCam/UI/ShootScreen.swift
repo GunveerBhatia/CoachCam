@@ -1,27 +1,29 @@
 import AVKit
 import SwiftUI
 
-/// The Shoot screen.
+/// The camera screen: one smart camera.
 ///
-/// Shows only: viewfinder, Auto/Guide switch, shutter, last-photo thumbnail, camera flip,
-/// lens buttons, More. Empty space is kept where later milestones add controls, so nothing
-/// jumps: the row above the shutter gets Looks (M5) on the left and Detect (M3) on the right.
-///
-/// Auto (M2) can be switched off on the hidden debug screen; then this screen behaves exactly
-/// like M1 (no switch, no analysis, no frame memory), to tell M1 bugs from M2 bugs.
+/// Shows only: viewfinder with ONE frame (the photo you'll get) and up to 2 dots for other
+/// shots, shutter, last-photo thumbnail, hands-free (right of the shutter), flip, lens buttons,
+/// More. Swipe on the viewfinder or tap a dot to change shot; tap a subject to keep it
+/// selected; tap empty space to release (and focus there).
 ///
 /// The shutter never waits for anything: the photo is taken first, kept safely in the app,
-/// and only then copied to Photos (asking permission the first time).
+/// and only then copied to Photos (asking permission the first time). With a frame on screen
+/// you get the framed photo (the full original stays recoverable); without one, the full photo.
+///
+/// The smart camera can be switched off on the hidden debug screen: then this is a plain
+/// camera (no analysis, no frame, no hands-free), to tell camera bugs from smart-camera bugs.
 struct ShootScreen: View {
     @StateObject private var camera = CameraService()
     @StateObject private var store = PhotoStore.live()
     // @State, not @StateObject: this screen must not redraw on every analysis. Only the small
-    // views that show Auto's state observe it.
-    @State private var auto = AutoController()
-    @AppStorage(SettingsKey.shootMode) private var mode = "auto"
-    @AppStorage(SettingsKey.autoFeaturesEnabled) private var autoFeatures = true
-    @State private var manualTaps: Set<Double> = []
-    @State private var earlierOffer: EarlierFrameOffer?
+    // views that show the smart camera's state observe it.
+    @State private var smart = SmartCamera()
+    @AppStorage(SettingsKey.smartCameraEnabled) private var smartOn = true
+    @AppStorage(SettingsKey.handsFree) private var handsFree = false
+    /// The frame chosen at each shutter press, by press time (nil = full photo).
+    @State private var framesByTap: [Double: CGRect?] = [:]
 
     @State private var lastImage: UIImage?
     @State private var lastPhotoID: String?
@@ -29,6 +31,7 @@ struct ShootScreen: View {
     @State private var showViewer = false
     @State private var focusPoint: CGPoint?
     @State private var pinchStartZoom: CGFloat?
+    @State private var lastPinch = 0.0
     @State private var toast: String?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -44,8 +47,8 @@ struct ShootScreen: View {
                         topBar
                         viewfinder
                             .frame(width: geo.size.width, height: geo.size.width * 4 / 3)
-                        Spacer(minLength: 8)
-                        reservedRow
+                        Spacer(minLength: 4)
+                        dotsRow
                         bottomBar
                         Spacer(minLength: 8)
                     }
@@ -55,10 +58,11 @@ struct ShootScreen: View {
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .sheet(isPresented: $showSettings) {
-            SettingsView(camera: camera, store: store, auto: auto)
+            SettingsView(camera: camera, store: store, smart: smart)
         }
         .fullScreenCover(isPresented: $showViewer) {
-            PhotoViewer(image: lastImage, status: lastPhotoStatus) { showViewer = false }
+            PhotoViewer(image: lastImage, status: lastPhotoStatus, framedCopyAvailable: framedCopyAvailable,
+                        addFramedCopy: addFramedCopy) { showViewer = false }
         }
         // Volume buttons and the Camera Control button take a photo on press.
         .onCameraCaptureEvent { event in
@@ -67,7 +71,8 @@ struct ShootScreen: View {
         .onAppear {
             connectCamera()
             camera.start()
-            updateAuto()
+            smart.handsFree = handsFree
+            updateSmart()
             UIApplication.shared.isIdleTimerDisabled = true
             Task { await store.flush() }   // Photos left over from earlier (e.g. permission was off).
         }
@@ -75,26 +80,31 @@ struct ShootScreen: View {
             switch phase {
             case .active:
                 camera.start()
-                updateAuto()
+                updateSmart()
                 Task { await store.flush() }   // You may have turned Photos access on in Settings.
             case .background:
                 camera.stop()
-                auto.stop()
+                smart.stop()
             default:
                 break
             }
         }
-        .onChange(of: autoFeatures) { _, _ in updateAuto() }
-        .onChange(of: mode) { _, newMode in auto.setAutoMode(newMode == "auto") }
+        .onChange(of: smartOn) { _, _ in updateSmart() }
+        .onChange(of: handsFree) { _, on in
+            smart.handsFree = on
+            showToast(on ? "Hands-free on" : "Hands-free off")
+        }
+        // Never shoot by itself behind Settings or the photo viewer.
+        .onChange(of: showSettings) { _, _ in smart.handsFree = handsFree && !showSettings && !showViewer }
+        .onChange(of: showViewer) { _, _ in smart.handsFree = handsFree && !showSettings && !showViewer }
     }
 
-    /// Starts or stops everything M2 adds, following the debug switch.
-    private func updateAuto() {
-        if autoFeatures {
-            auto.start(camera: camera, autoMode: mode == "auto")
+    /// Starts or stops the smart camera, following the debug switch.
+    private func updateSmart() {
+        if smartOn && scenePhase != .background {
+            smart.start(camera: camera)
         } else {
-            auto.stop()
-            earlierOffer = nil
+            smart.stop()
         }
     }
 
@@ -102,27 +112,31 @@ struct ShootScreen: View {
 
     /// Your shutter tap (button, volume or Camera Control).
     private func shoot(tapTime: CFTimeInterval) {
+        let frame: CGRect? = smartOn ? smart.current?.frame : nil
+        framesByTap[tapTime] = .some(frame)
         camera.capturePhoto(tapTime: tapTime)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        if autoFeatures {
-            manualTaps.insert(tapTime)
-            auto.recordManualCapture(time: tapTime)
-        }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if smartOn { smart.recordCapture(time: tapTime, manual: true) }
     }
 
     private func connectCamera() {
-        auto.onAutoCapture = {
-            camera.capturePhoto(tapTime: CACurrentMediaTime())
+        smart.onAutoCapture = { shot in
+            let tapTime = CACurrentMediaTime()
+            framesByTap[tapTime] = .some(shot.frame)
+            camera.capturePhoto(tapTime: tapTime)
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         }
         camera.onPhoto = { photo in
             Task { @MainActor in
-                if manualTaps.remove(photo.timing.tap) != nil { offerEarlierFrame(tapTime: photo.timing.tap) }
+                let frame = framesByTap.removeValue(forKey: photo.timing.tap) ?? nil
                 let data = photo.data
-                let preview = Task.detached(priority: .userInitiated) {
-                    ImageUtil.thumbnail(from: data, maxPixelSize: 2400)
+                let preview = Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    guard let image = ImageUtil.thumbnail(from: data, maxPixelSize: 2400) else { return nil }
+                    guard let frame, let cg = image.cgImage else { return image }
+                    let px = FrameComposer.pixelRect(frame, in: CGSize(width: cg.width, height: cg.height))
+                    return cg.cropping(to: px).map { UIImage(cgImage: $0) } ?? image
                 }
-                let kept = await store.keep(data, fileExtension: photo.fileExtension, timing: photo.timing)
+                let kept = await store.keep(data, fileExtension: photo.fileExtension, timing: photo.timing, frame: frame)
                 lastImage = await preview.value
                 lastPhotoID = kept?.id
                 if store.access == .notAsked {
@@ -138,39 +152,23 @@ struct ShootScreen: View {
         }
     }
 
-    /// After your tap: if a clearly sharper moment happened just before, offer it.
-    private func offerEarlierFrame(tapTime: Double) {
-        guard autoFeatures, let frame = auto.frameMemory.sharperEarlierFrame(than: tapTime) else { return }
-        let offer = EarlierFrameOffer(frame: frame, secondsEarlier: tapTime - frame.time)
-        earlierOffer = offer
-        Log.info(String(format: "Offered a sharper frame from %.2f s earlier (%dx%d, sharpness %.0f)",
-                        offer.secondsEarlier, frame.width, frame.height, frame.sharpness))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-            if earlierOffer?.id == offer.id { earlierOffer = nil }
-        }
-    }
-
-    /// Saves the earlier frame as an extra photo (your original is kept too).
-    private func saveEarlierFrame(_ offer: EarlierFrameOffer) {
-        earlierOffer = nil
-        Task { @MainActor in
-            let encoded = await Task.detached(priority: .userInitiated) { FrameMemory.encode(offer.frame) }.value
-            guard let encoded else {
-                showToast("Couldn't save the earlier moment.")
-                Log.error("Encoding the earlier frame failed")
-                return
-            }
-            await store.keep(encoded.data, fileExtension: encoded.fileExtension)
-            Log.info("Saved the earlier frame as an extra photo")
-            await store.flush()
-            showToast("Earlier moment saved as an extra photo")
-        }
-    }
-
     private func showToast(_ message: String) {
         toast = message
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             if toast == message { toast = nil }
+        }
+    }
+
+    private var framedCopyAvailable: Bool {
+        guard let id = lastPhotoID else { return false }
+        return store.framedCopy(for: id) != nil
+    }
+
+    private func addFramedCopy() {
+        guard let id = lastPhotoID else { return }
+        Task {
+            let ok = await store.saveFramedCopyToPhotos(id: id)
+            showToast(ok ? "Framed photo added to Photos" : "Couldn't add it to Photos. Try again.")
         }
     }
 
@@ -178,11 +176,13 @@ struct ShootScreen: View {
         guard let id = lastPhotoID else {
             return lastImage == nil ? "" : "Not saved yet. See the message on the camera screen."
         }
-        if !store.isPending(id: id) { return "Saved to Photos" }
+        if !store.isPending(id: id) {
+            return framedCopyAvailable ? "Full photo saved to Photos. Framed version kept in Klarity." : "Saved to Photos"
+        }
         switch store.access {
-        case .notAsked: return "Safe in Coach Cam. Waiting for Photos permission."
-        case .denied: return "Safe in Coach Cam. Turn on Photos access to save it to Photos."
-        case .allowed: return store.isSaving ? "Saving to Photos…" : "Safe in Coach Cam. Not in Photos yet — tap Retry on the camera screen."
+        case .notAsked: return "Safe in Klarity. Waiting for Photos permission."
+        case .denied: return "Safe in Klarity. Turn on Photos access to save it to Photos."
+        case .allowed: return store.isSaving ? "Saving to Photos…" : "Safe in Klarity. Not in Photos yet — tap Retry on the camera screen."
         }
     }
 
@@ -190,22 +190,26 @@ struct ShootScreen: View {
 
     private var topBar: some View {
         HStack {
-            if autoFeatures {
-                ModeSwitch(mode: $mode)
-            } else {
-                Color.clear.frame(width: 140, height: 44)
+            Button { camera.flipCamera() } label: {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .background(.ultraThinMaterial, in: Circle())
             }
+            .foregroundStyle(.white)
+            .accessibilityLabel(camera.position == .back ? "Switch to front camera" : "Switch to back camera")
             Spacer()
             Button { showSettings = true } label: {
                 Image(systemName: "ellipsis")
                     .font(.title3.weight(.semibold))
                     .frame(width: 44, height: 44)
+                    .background(.ultraThinMaterial, in: Circle())
             }
             .foregroundStyle(.white)
             .accessibilityLabel("More")
         }
-        .padding(.horizontal, 12)
-        .frame(height: 52)
+        .padding(.horizontal, 14)
+        .frame(height: 56)
     }
 
     private var viewfinder: some View {
@@ -213,26 +217,24 @@ struct ShootScreen: View {
             CameraPreview(camera: camera)
                 .gesture(tapGesture)
                 .simultaneousGesture(pinchGesture)
+                .simultaneousGesture(swipeGesture)
                 .accessibilityLabel("Viewfinder")
-                .accessibilityHint("Tap to focus. Pinch to zoom.")
+                .accessibilityHint("Tap a subject to keep it in the frame. Pinch to zoom.")
 
-            if autoFeatures && mode == "auto" {
-                AutoOverlay(auto: auto, camera: camera)
+            if smartOn {
+                ShotOverlay(smart: smart, camera: camera, handsFree: handsFree)
             }
             if camera.shutterFlash {
                 Color.black.opacity(0.6).allowsHitTesting(false)
             }
             if let point = focusPoint {
                 RoundedRectangle(cornerRadius: 6)
-                    .stroke(Theme.accent, lineWidth: 1.5)
+                    .stroke(Color.white, lineWidth: 1.5)
                     .frame(width: 72, height: 72)
                     .position(point)
                     .allowsHitTesting(false)
             }
             VStack {
-                if autoFeatures && mode == "auto" {
-                    AutoIndicator(auto: auto).padding(.top, 8)
-                }
                 if let problem = store.problem {
                     SaveBanner(problem: problem) {
                         Task { await store.flush() }
@@ -248,13 +250,6 @@ struct ShootScreen: View {
                         .accessibilityAddTraits(.isStaticText)
                 }
                 Spacer()
-                if let offer = earlierOffer {
-                    EarlierFrameChip(offer: offer, save: { saveEarlierFrame(offer) }, dismiss: { earlierOffer = nil })
-                        .padding(.bottom, 8)
-                }
-                if autoFeatures && mode == "auto" {
-                    WholeSceneChip(auto: auto).padding(.bottom, 8)
-                }
                 lensButtons.padding(.bottom, 12)
             }
             .padding(.horizontal, 12)
@@ -262,9 +257,13 @@ struct ShootScreen: View {
         .clipped()
     }
 
-    /// Reserved: Looks (M5) on the left, Detect (M3) on the right.
-    private var reservedRow: some View {
-        Color.clear.frame(height: 44)
+    @ViewBuilder
+    private var dotsRow: some View {
+        if smartOn {
+            ShotDots(smart: smart)
+        } else {
+            Color.clear.frame(height: 44)
+        }
     }
 
     private var bottomBar: some View {
@@ -278,8 +277,8 @@ struct ShootScreen: View {
                     }
                 }
                 .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.35), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.8), lineWidth: 1.5))
             }
             .accessibilityLabel(lastImage == nil ? "No photos yet" : "Last photo")
 
@@ -287,14 +286,11 @@ struct ShootScreen: View {
             ShutterButton { tapTime in shoot(tapTime: tapTime) }
             Spacer()
 
-            Button { camera.flipCamera() } label: {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.title2)
-                    .frame(width: 56, height: 56)
-                    .background(Color.white.opacity(0.12), in: Circle())
+            if smartOn {
+                HandsFreeButton(isOn: $handsFree, smart: smart)
+            } else {
+                Color.clear.frame(width: 56, height: 56)
             }
-            .foregroundStyle(.white)
-            .accessibilityLabel(camera.position == .back ? "Switch to front camera" : "Switch to back camera")
         }
         .padding(.horizontal, 28)
     }
@@ -308,7 +304,7 @@ struct ShootScreen: View {
                 Button { camera.setZoom(option.zoom, smooth: !reduceMotion) } label: {
                     Text(isActive ? zoomText(camera.zoom) : option.label)
                         .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(isActive ? Theme.accent : .white)
+                        .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.75))
                         .frame(minWidth: 40, minHeight: 40)
                         .background(Theme.chipBackground, in: Circle())
                 }
@@ -328,11 +324,12 @@ struct ShootScreen: View {
 
     // MARK: - Gestures
 
-    /// Tap: picks one of Auto's choices if you hit one, otherwise focuses there.
+    /// Tap: selects the subject you tapped (it stays selected as you move). Tap on empty space
+    /// releases the selection and focuses there.
     private var tapGesture: some Gesture {
         SpatialTapGesture().onEnded { value in
-            if autoFeatures, mode == "auto", let upright = camera.uprightPoint(fromLayerPoint: value.location),
-               auto.choose(atUpright: upright) {
+            if smartOn, let upright = camera.uprightPoint(fromLayerPoint: value.location),
+               smart.tap(atUpright: upright, time: CACurrentMediaTime()) {
                 UISelectionFeedbackGenerator().selectionChanged()
                 return
             }
@@ -348,16 +345,34 @@ struct ShootScreen: View {
         MagnifyGesture()
             .onChanged { value in
                 if pinchStartZoom == nil { pinchStartZoom = camera.zoom }
+                lastPinch = CACurrentMediaTime()
                 let target = (pinchStartZoom ?? 1) * value.magnification
                 camera.setZoom(min(max(target, camera.minDisplayZoom), camera.maxDisplayZoom), smooth: false)
             }
-            .onEnded { _ in pinchStartZoom = nil }
+            .onEnded { _ in
+                pinchStartZoom = nil
+                lastPinch = CACurrentMediaTime()
+            }
+    }
+
+    /// Horizontal swipe of 40 points or more: next or previous shot. Ignored during and just
+    /// after a pinch, so lifting one finger doesn't count as a swipe.
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 40)
+            .onEnded { value in
+                guard smartOn, pinchStartZoom == nil, CACurrentMediaTime() - lastPinch > 0.4 else { return }
+                let dx = value.translation.width, dy = value.translation.height
+                guard abs(dx) >= 40, abs(dx) > abs(dy) * 1.5, smart.shots.count > 1 else { return }
+                let next = (smart.currentIndex + (dx < 0 ? 1 : -1) + smart.shots.count) % smart.shots.count
+                smart.show(index: next)
+                UISelectionFeedbackGenerator().selectionChanged()
+            }
     }
 
     private var cameraDenied: some View {
         VStack(spacing: 16) {
             Image(systemName: "camera.fill").font(.largeTitle)
-            Text("Coach Cam needs the camera")
+            Text("Klarity needs the camera")
                 .font(.title3.weight(.semibold))
             Text("Turn on camera access in Settings.")
                 .foregroundStyle(.secondary)
@@ -365,7 +380,7 @@ struct ShootScreen: View {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
             }
             .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
+            .tint(.white)
             .foregroundStyle(.black)
         }
         .multilineTextAlignment(.center)
@@ -381,7 +396,7 @@ struct SaveBanner: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(Color.white)
                 .accessibilityHidden(true)
             Text(text)
                 .font(.footnote)
@@ -390,7 +405,7 @@ struct SaveBanner: View {
             Button(buttonTitle, action: buttonAction)
                 .font(.footnote.weight(.semibold))
                 .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
+                .tint(.white)
                 .foregroundStyle(.black)
         }
         .padding(10)
@@ -401,9 +416,9 @@ struct SaveBanner: View {
     private var text: String {
         switch problem {
         case .accessDenied(let n):
-            return "\(photos(n)) safe in Coach Cam. Photos access is off, so \(n == 1 ? "it isn't" : "they aren't") in Photos yet."
+            return "\(photos(n)) safe in Klarity. Photos access is off, so \(n == 1 ? "it isn't" : "they aren't") in Photos yet."
         case .photosFailed(let n, _):
-            return "Couldn't save \(photos(n)) to Photos. \(n == 1 ? "It's" : "They're") safe in Coach Cam."
+            return "Couldn't save \(photos(n)) to Photos. \(n == 1 ? "It's" : "They're") safe in Klarity."
         case .storageFailed(let message):
             return message
         }
@@ -425,10 +440,13 @@ struct SaveBanner: View {
     private func photos(_ n: Int) -> String { n == 1 ? "1 photo is" : "\(n) photos are" }
 }
 
-/// Full-screen view of the last photo with its save status.
+/// Full-screen view of the last photo (the framed version) with its save status.
 struct PhotoViewer: View {
     let image: UIImage?
     let status: String
+    /// The full original went to Photos and the framed version is kept in Klarity.
+    var framedCopyAvailable = false
+    var addFramedCopy: () -> Void = {}
     let close: () -> Void
 
     var body: some View {
@@ -457,44 +475,18 @@ struct PhotoViewer: View {
                 .accessibilityLabel("Close")
             }
             .padding()
+            if framedCopyAvailable {
+                VStack {
+                    Spacer()
+                    Button("Add framed photo to Photos", action: addFramedCopy)
+                        .font(.body.weight(.semibold))
+                        .buttonStyle(.borderedProminent)
+                        .tint(.white)
+                        .foregroundStyle(.black)
+                        .padding(.bottom, 32)
+                }
+            }
         }
     }
 }
 
-/// A sharper frame from just before your tap, offered for a few seconds.
-struct EarlierFrameOffer: Identifiable {
-    let id = UUID()
-    let frame: FrameMemory.Frame
-    let secondsEarlier: Double
-}
-
-struct EarlierFrameChip: View {
-    let offer: EarlierFrameOffer
-    let save: () -> Void
-    let dismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(String(format: "Sharper %.1f s earlier", offer.secondsEarlier))
-                    .font(.footnote.weight(.semibold))
-                Text("Lower resolution (\(offer.frame.width)×\(offer.frame.height))")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.75))
-            }
-            Button("Save it too", action: save)
-                .font(.footnote.weight(.semibold))
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
-                .foregroundStyle(.black)
-            Button(action: dismiss) {
-                Image(systemName: "xmark").font(.caption.weight(.bold)).frame(width: 32, height: 32)
-            }
-            .foregroundStyle(.white)
-            .accessibilityLabel("No thanks")
-        }
-        .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 6)
-        .background(Color.black.opacity(0.75), in: Capsule())
-        .accessibilityElement(children: .contain)
-    }
-}

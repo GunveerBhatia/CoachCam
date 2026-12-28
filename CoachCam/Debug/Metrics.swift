@@ -72,7 +72,7 @@ final class Metrics: ObservableObject {
 
     /// Text block for sharing from the debug screen.
     var reportText: String {
-        var lines = ["Coach Cam \(AppVersion.full)", ProvisioningInfo.summary, "", "Launch:"]
+        var lines = ["Klarity \(AppVersion.full)", ProvisioningInfo.summary, "", "Launch:"]
         lines += launchLines.map { "  " + $0 }
         let delays = shots.compactMap(\.shutterDelayMs)
         lines.append("")

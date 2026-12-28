@@ -8,7 +8,7 @@ enum CapabilityProbe {
         func add(_ s: String) { lines.append(s) }
         func yesNo(_ b: Bool) -> String { b ? "yes" : "no" }
 
-        add("Coach Cam \(AppVersion.full)")
+        add("Klarity \(AppVersion.full)")
         add("iOS \(UIDeviceInfo.systemVersion) · \(UIDeviceInfo.modelIdentifier)")
         add("")
 

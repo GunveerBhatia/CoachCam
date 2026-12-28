@@ -39,6 +39,12 @@ final class FrameAnalyzer {
     private let faceRequest = VNDetectFaceLandmarksRequest()
     private let animalRequest = VNRecognizeAnimalsRequest()
     private let saliencyRequest = VNGenerateObjectnessBasedSaliencyImageRequest()
+    /// Text (signs, posters): "something interesting" next to a person.
+    private let textRequest: VNDetectTextRectanglesRequest = {
+        let r = VNDetectTextRectanglesRequest()
+        r.reportCharacterBoxes = false
+        return r
+    }()
     private let sceneRequest = VNClassifyImageRequest()
 
     /// Words in Apple's scene labels that mean "landscape".
@@ -107,7 +113,7 @@ final class FrameAnalyzer {
 
         let small = downscaler.scaled(pixelBuffer, maxDimension: 640)
         let handler = VNImageRequestHandler(cvPixelBuffer: small, orientation: geometry.visionOrientation, options: [:])
-        var requests: [VNRequest] = [humanRequest, faceRequest, animalRequest, saliencyRequest]
+        var requests: [VNRequest] = [humanRequest, faceRequest, animalRequest, saliencyRequest, textRequest]
         let classifyNow = tick % 4 == 1
         if classifyNow { requests.append(sceneRequest) }
         do {
@@ -157,6 +163,10 @@ final class FrameAnalyzer {
                 candidates.append(Candidate(kind: .object, box: box, confidence: Double(object.confidence)))
             }
         }
+        let textBoxes = (textRequest.results ?? []).map { FrameGeometry.upright(fromVision: $0.boundingBox) }
+        for sign in Self.textClusters(textBoxes) {
+            candidates.append(Candidate(kind: .object, box: sign, confidence: 0.85))
+        }
         observation.candidates = candidates
 
         if classifyNow {
@@ -168,6 +178,24 @@ final class FrameAnalyzer {
         }
         observation.landscapeScore = landscapeScore
         return observation
+    }
+
+    /// Groups nearby lines of text into one box each (a sign), padded a little because the
+    /// sign is bigger than its letters. Tiny text is ignored.
+    static func textClusters(_ boxes: [CGRect]) -> [CGRect] {
+        var clusters: [CGRect] = []
+        for box in boxes {
+            let grown = box.insetBy(dx: -box.height, dy: -box.height)
+            if let i = clusters.firstIndex(where: { $0.intersects(grown) }) {
+                clusters[i] = clusters[i].union(box)
+            } else {
+                clusters.append(box)
+            }
+        }
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        return clusters
+            .filter { $0.area >= 0.002 }
+            .map { $0.insetBy(dx: -$0.width * 0.15, dy: -$0.height * 0.25).intersection(unit) }
     }
 
     private func sensorRect(_ upright: CGRect?, _ geometry: FrameGeometry) -> CGRect {

@@ -18,10 +18,13 @@ struct SubjectStabilizer {
         var matchCenterDistance: CGFloat = 0.08   // Also match small boxes whose centres are this close.
         var boxSmoothing: CGFloat = 0.35          // Weight of the newest box.
         var confidenceSmoothing = 0.3
-        var speedSmoothing = 0.4
+        var speedSmoothing = 0.5
+        /// Speed is measured over this much time, so per-frame detector jitter averages out
+        /// while real movement shows up at once (no smoothing lag).
+        var speedWindow = 0.5
         var window = 8
-        var minHits = 5                           // Hits (of `window`) to become a subject…
-        var keepHits = 3                          // …and to stay one (hysteresis).
+        var minHits = 3                           // Hits (of `window`) to become a subject…
+        var keepHits = 2                          // …and to stay one (hysteresis).
         var dropAfter = 0.8                       // Seconds unseen before a track is forgotten.
         var landscapeSmoothing = 0.3
         var landscapeOn = 0.35
@@ -36,8 +39,9 @@ struct SubjectStabilizer {
         var eyesOpen: Bool?
         var history: [Bool]
         var lastSeen: Double
-        var lastRawCenter: CGPoint
         var speed: Double
+        /// Recent raw centres, for the speed.
+        var centers: [(time: Double, point: CGPoint)] = []
         var isStable = false
         var hits: Int { history.filter { $0 }.count }
     }
@@ -70,7 +74,8 @@ struct SubjectStabilizer {
             } else {
                 tracks.append(Track(id: nextID, kind: candidate.kind, box: candidate.box,
                                     confidence: candidate.confidence, eyesOpen: candidate.eyesOpen,
-                                    history: [true], lastSeen: now, lastRawCenter: candidate.box.center, speed: 0))
+                                    history: [true], lastSeen: now, speed: 0,
+                                    centers: [(now, candidate.box.center)]))
                 matched.insert(tracks.count - 1)
                 nextID += 1
             }
@@ -128,12 +133,17 @@ struct SubjectStabilizer {
                            height: track.box.height + (candidate.box.height - track.box.height) * a)
         track.confidence += (candidate.confidence - track.confidence) * config.confidenceSmoothing
         if let eyes = candidate.eyesOpen { track.eyesOpen = eyes }
-        let dt = time - track.lastSeen
-        if dt > 0.001 {
-            let instant = Double(candidate.box.center.distance(to: track.lastRawCenter)) / dt
-            track.speed += (instant - track.speed) * config.speedSmoothing
+        // Speed: how far the RAW centre moved over the last `speedWindow` seconds, in subject
+        // heights per second. Frame-to-frame raw jitter made a still person read as moving
+        // (build 25 diagnosis, cause 6); the smoothed box lagged so much that a walking person
+        // read as still. Measuring over half a second gets both right.
+        track.centers.append((time, candidate.box.center))
+        track.centers.removeAll { time - $0.time > config.speedWindow + 1e-6 }
+        if let first = track.centers.first, time - first.time > 0.001 {
+            let size = max(Double(track.box.height), 0.2)
+            let instant = Double(candidate.box.center.distance(to: first.point)) / (time - first.time) / size
+            track.speed = track.centers.count == 2 ? instant : track.speed + (instant - track.speed) * config.speedSmoothing
         }
-        track.lastRawCenter = candidate.box.center
         track.lastSeen = time
         track.history.append(true)
         tracks[index] = track

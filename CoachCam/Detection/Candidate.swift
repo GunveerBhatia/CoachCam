@@ -58,7 +58,7 @@ struct StableSubject: Equatable, Identifiable {
     var box: CGRect           // Smoothed.
     var confidence: Double    // Smoothed.
     var eyesOpen: Bool?
-    /// How fast the box centre moves (frame widths per second).
+    /// How fast the smoothed box moves, in subject heights per second (0 = still).
     var speed: Double
 
     /// The whole frame as a subject (landscapes).

@@ -122,11 +122,22 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
-          phones = [d for runtime, ds in devices.items() if "iOS" in runtime for d in ds if d["name"].startswith("iPhone")]
-          print(phones[-1]["udid"] if phones else "")
+          import re
+          def version(runtime):
+              return [int(x) for x in re.findall(r"\d+", runtime.split("iOS")[-1])]
+          phones = [(version(runtime), d) for runtime, ds in devices.items() if "iOS" in runtime
+                    for d in ds if d["name"].startswith("iPhone")]
+          phones.sort(key=lambda p: p[0])
+          print(phones[-1][1]["udid"] if phones else "")
           ')
           if [ -z "$UDID" ]; then echo "::error::No iPhone simulator available"; exit 1; fi
           echo "Testing on simulator $UDID"
+          # The framed-save integration test reads back what it saved to the real Photos
+          # library, so the test host gets Photos access before it launches.
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl privacy "$UDID" grant photos com.gunveer.coachcam
+          xcrun simctl privacy "$UDID" grant photos-add com.gunveer.coachcam || true
           xcodebuild \
             -project CoachCam.xcodeproj \
             -scheme CoachCam \

@@ -1,14 +1,14 @@
 # Klarity Release 1: decisions
 
-Date: 2026-12-28. Numbers are starting points, tuned by replay and phone logs. No "Disagreed" means nobody did.
+Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner's decisions" at the end). Numbers are starting points, tuned by replay and phone logs. No "Disagreed" means nobody did.
 
 1. **Hands-free is off for a new user, then remembered.** Why: a surprise shot feels broken.
-2. **Control: a small hand icon, top-left.** Outlined is off; filled plus a ring on the shutter is on; "Hands-free on/off" shows briefly on tap; VoiceOver says "Hands-free". Why: "Auto" reads like the old mode switch. Disagreed: Business (B's coral button).
+2. **Control: a small hand icon to the right of the shutter (owner).** Outlined is off; filled in the accent is on; "Hands-free on/off" shows briefly on tap; VoiceOver says "Hands-free". Why: "Auto" reads like the old mode switch. Disagreed: Business (B's coral button).
 3. **The outline fills clockwise, only with hands-free on, and drains gently on a miss.** After 2 s, one short hint under the frame: "Hold still" ("Step back" if a head is cut). Why: a bottom bar looks like a slider.
-4. **The frame marks the shot's subject and is not a crop; the full photo is saved.** One rounded white outline, thicker than A's mock-up, with a soft dark edge; no dimming outside. Why: nothing is thrown away. Disagreed: Business (frame should compose the saved photo).
-5. **Shots: both, person, object; the first always includes the person.** One frame, up to 2 dots, none for a single shot. "Interesting" means Vision text, foreground mask or saliency outside the person, 1–40% of the picture, stable 5 of 8 frames. "Both" only if they fit well together. If unsure, no dot. No added model. Why: a wrong one is worse than none.
+4. **The frame IS the photo you get (owner overruled the team).** Each shot option is a real composition with breathing room in a standard shape (4:5, or 3:4 when that fits better), not a tight box. Light dimming outside the frame shows what gets saved. One item goes to Photos: the framed version, with the full original recoverable through Photos' Revert. If that isn't reliable with our add-only Photos permission, save the full original to Photos and keep the framed version one tap away in Klarity. Never lose the original. Don't crop so far that quality suffers: prefer a lens change, else show "Move closer". No frame on screen → the shutter saves the normal full photo. Tests: three options give three different framed photos; each original is recoverable. Why: otherwise swiping between shots saves the same picture.
+5. **Shots: both, person, object; the first always includes the person.** One frame, up to 2 dots (big enough to tap, 44 pt targets, plus a wide swipe area), none for a single shot. "Interesting" means Vision text, foreground mask or saliency outside the person, 1–40% of the picture, stable 5 of 8 frames. "Both" only if they fit well together. If unsure, no dot. No added model. Why: a wrong one is worse than none.
 6. **Gestures.** Horizontal drag of 40 pt or more (or a dot tap) changes shot, ignored during and just after a pinch; order freezes while touching. Tap a thing to select it, tap empty space to release. A held frame looks different. If the subject leaves for over 1 s, release; never jump silently to another person. The first time dots appear, the frame nudges once. Swipes and taps never delay or fire the shutter.
-7. **Capture score: adopt the image engineer's.** (0.40 phone + 0.35 sharpness + 0.25 subject stillness) × framing × eyes. Fill in 0.6 s at 0.7 or more, drain below; lock in 3 frames. Hard stops only for heavy blur and a fast-moving phone. Cut head or face halves the score; a joint cut costs a little and never blocks; thirds only rank shots. Why: multipliers cannot be averaged away (Tester's worry). Disagreed: Photographer (tilt penalty, cut for now).
+7. **Capture score: adopt the image engineer's.** (0.35 phone + 0.30 sharpness + 0.35 subject stillness) × framing × eyes *(changed during build from 0.40/0.35/0.25: with those weights a person walking at a normal pace still scored 0.75 and was shot; subject speed is now measured over 0.5 s of raw positions, which reads jitter as still and walking as moving — see docs/team/sim)*. Fill in 0.6 s at 0.7 or more, drain below; lock in 3 frames. Hard stops only for heavy blur and a fast-moving phone. Cut head or face halves the score; a joint cut costs a little and never blocks; thirds only rank shots. Why: multipliers cannot be averaged away (Tester's worry). Disagreed: Photographer (tilt penalty, cut for now).
 8. **Closed eyes halve the score only when clearly seen** (also below 60% of that face's own best), ignored after 2 s of waiting. Motion blur blocks the firing frame. Why: the owner allows only two hard stops. Disagreed: Photographer (wants a full veto).
 9. **Re-arm: a real pose or framing change re-arms at once; an unchanged scene repeats after 4 s, once more 15 s later, then stops.** "Change" is a new subject, centre moved 0.08, size by 20%, or a different fingerprint (over 10 bits). Never fires in background, Settings, under an alert or with storage full. Why: never fills Photos. Disagreed: Image engineer (4/8/16), iOS developer (4/30), Photographer (one retry at 15 s).
 10. **Cut the "sharper moment earlier" chip and its frame memory.** Why: one less decision.
@@ -25,20 +25,31 @@ Date: 2026-12-28. Numbers are starting points, tuned by replay and phone logs. N
     - Phone: at least 8 of 10 steady tries fire within 2 s (target about 1 s).
 17. **Cut or deferred.** Releases 2–4; poses, composition guides, presets; third-party models; tilt check. Why: not Release 1.
 
-**Direction recommendation to the owner:** the team majority (6 of 7) picks **A, Clear Glass**; Business picks B. Changes wanted: hand icon instead of the "Auto" pill; thicker outline with a dark edge; fill on the outline, no bottom bar; quicker glide (about 0.35 s, slight bounce); glass only on floating buttons; larger vibe thumbnails. **You pick.**
-
-**Check with the owner:** decision 4 (full photo saved, no crop); which "Huedini" app you mean.
 
 ## Biggest disagreements
 
-- **Crop or marker?** Business wants a composed photo; Photographer rejects a marker that looks like a crop. Marker, full photo saved.
+- **Crop or marker?** Business wanted a composed photo; the team chose a marker. **Owner: the frame is the photo** (decision 4).
 - **Blink and blur.** Photographer wants vetoes; the owner limits hard stops. Blur blocks; blinks delay.
 - **Repeat shots.** Four timings proposed. Changes re-arm; a still scene stops after two repeats.
-- **A or B.** Business finds A too like the stock Camera. A keeps the photo loudest; you decide.
+- **A or B.** Business found A too like the stock Camera. **Owner picked A** with B's hand-icon position and C's print-style vibe picker.
+
+## Owner's decisions (2026-12-28)
+
+- **Direction A, Clear Glass**, plus: hands-free hand icon right of the shutter (from B); C's
+  photo-print vibe picker restyled to match A, kept for Release 2; ONE accent colour used only
+  for lock, fill and hands-free on — 3 options to try in the Feel Lab; bigger dots or an easier
+  swipe area.
+- Decision 4 changed: the frame is the photo (above).
+- Agreed as proposed: hands-free off at first then remembered; outline fill; closed eyes slow
+  the shot instead of blocking it; repeat-shot rule; iOS 26 minimum; "sharper moment" chip cut.
+- Huedini = ElevenLabs' web colour tool, not an iPhone app: only the inspiration for Release 3
+  (one saved look across many photos).
+- **Order:** prove auto-capture first. After the capture logic and basic screen: an early test
+  build that logs why each shot did or didn't fire, with a Share button for that log. Stop for
+  the owner's results. Then feel, sound and Feel Lab.
 
 ## Approvals
 
-- Everyday user: plan: pending owner's direction pick; build: not yet
-- Photographer: plan: pending owner's direction pick; build: not yet
-- Designer: plan: pending owner's direction pick; build: not yet
-- Tester: plan: pending owner's direction pick; build: not yet
+- Plan: approved by the owner (Direction A + changes above).
+- Everyday user, Photographer, Designer, Tester: early build — see the review section below
+  when it's added; full Release 1 build: not yet.

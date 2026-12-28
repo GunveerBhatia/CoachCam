@@ -4,8 +4,10 @@ import SwiftUI
 /// frame rate and dropped frames, the camera's speed features, and the log, all shareable.
 struct DebugScreen: View {
     @ObservedObject var camera: CameraService
-    @ObservedObject var auto: AutoController
-    @AppStorage(SettingsKey.autoFeaturesEnabled) private var autoFeatures = true
+    @ObservedObject var smart: SmartCamera
+    @AppStorage(SettingsKey.smartCameraEnabled) private var smartOn = true
+    @AppStorage(SettingsKey.framedWithRevert) private var framedWithRevert = true
+    @ObservedObject private var shotLog = ShotLog.shared
     @ObservedObject private var metrics = Metrics.shared
     @ObservedObject private var log = LogStore.shared
     @State private var capabilityText: String?
@@ -15,17 +17,28 @@ struct DebugScreen: View {
             Section {
                 ShareLink(item: metrics.reportText) { Label("Share speed numbers", systemImage: "square.and.arrow.up") }
                 ShareLink(item: log.fileURL) { Label("Share full log", systemImage: "doc.text") }
+                ShareLink(item: shotLog.text) { Label("Share shot log", systemImage: "camera.viewfinder") }
             }
 
             Section {
-                Toggle("Auto features (M2)", isOn: $autoFeatures)
-                if autoFeatures {
-                    ForEach(auto.debugLines, id: \.self) { Text($0).font(.caption.monospaced()) }
+                Toggle("Release 1 smart camera", isOn: $smartOn)
+                if smartOn {
+                    ForEach(smart.debugLines, id: \.self) { Text($0).font(.caption.monospaced()) }
                 }
             } header: {
-                Text("Auto")
+                Text("Smart camera")
             } footer: {
-                Text("Off = the app behaves exactly like M1: no Auto/Guide switch, no analysis, no frame memory, no faster shutter on motion. Use it to tell M1 bugs from M2 bugs.")
+                Text("Off = a plain camera: no analysis, no frame, no hands-free, full photos only. Use it to tell camera bugs from smart-camera bugs.")
+            }
+
+            Section {
+                Toggle("Framed photos with Revert", isOn: $framedWithRevert)
+            } footer: {
+                Text("On: one item in Photos shows the framed photo; Edit → Revert in Photos gives the full original. Off: the full original goes to Photos and the framed version stays in Klarity (open the last photo to add it).")
+            }
+
+            Section("Shot log (newest first)") {
+                ForEach(Array(shotLog.lines.suffix(200).reversed().enumerated()), id: \.offset) { Text($0.element).font(.caption2.monospaced()) }
             }
 
             Section("Launch") {

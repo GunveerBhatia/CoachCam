@@ -58,39 +58,6 @@ final class AutoHelpersTests: XCTestCase {
         XCTAssertEqual(ImageMetrics.levelError(gravityX: sin(tilt), gravityY: -cos(tilt)), 5, accuracy: 0.01)
     }
 
-    // MARK: Composition
-
-    func testComposition() {
-        let thirds = subject(1, .object, x: 0.23, y: 0.23, w: 0.2, h: 0.2)        // Centre ≈ (1/3, 1/3).
-        let cutOff = subject(2, .object, x: 0.0, y: 0.4, w: 0.2, h: 0.2)
-        let headCut = subject(3, .person, x: 0.3, y: 0.0, w: 0.3, h: 0.5)
-        let corner = subject(4, .object, x: 0.82, y: 0.82, w: 0.15, h: 0.15)
-        XCTAssertGreaterThan(Composition.score(thirds, levelErrorDegrees: nil), 0.9)
-        XCTAssertLessThan(Composition.score(cutOff, levelErrorDegrees: nil), 0.5)
-        XCTAssertLessThan(Composition.score(headCut, levelErrorDegrees: nil), 0.5)
-        XCTAssertLessThan(Composition.score(corner, levelErrorDegrees: nil), 0.6)
-        let scene = StableSubject.scene(confidence: 0.8)
-        XCTAssertEqual(Composition.score(scene, levelErrorDegrees: 0.5), 1)
-        XCTAssertLessThan(Composition.score(scene, levelErrorDegrees: 5), 0.6)
-    }
-
-    // MARK: Earlier, sharper frame
-
-    func testOffersAClearlySharperEarlierFrame() {
-        let frames = [0.2, 0.32, 0.45, 0.57, 0.7, 0.82, 0.95, 1.07].enumerated().map {
-            SharperFramePicker.Frame(time: $0.element, sharpness: $0.offset == 3 ? 80 : 20)
-        }
-        XCTAssertEqual(SharperFramePicker.pick(frames, tapTime: 1.08), 3)
-    }
-
-    func testNoOfferWhenTheTapMomentIsSharpEnough() {
-        let frames = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0].map { SharperFramePicker.Frame(time: $0, sharpness: 50) }
-        XCTAssertNil(SharperFramePicker.pick(frames, tapTime: 1.0))
-        XCTAssertNil(SharperFramePicker.pick([], tapTime: 1.0))
-        // Nothing near the tap: no reference, no offer.
-        XCTAssertNil(SharperFramePicker.pick([SharperFramePicker.Frame(time: 0.2, sharpness: 99)], tapTime: 1.0))
-    }
-
     // MARK: Faster shutter and heat
 
     func testMotionShutterHysteresisAndDarkness() {

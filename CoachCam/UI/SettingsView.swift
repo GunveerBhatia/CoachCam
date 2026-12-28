@@ -5,7 +5,8 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var camera: CameraService
     @ObservedObject var store: PhotoStore
-    let auto: AutoController
+    let smart: SmartCamera
+    @ObservedObject private var shotLog = ShotLog.shared
     @State private var showDebug = false
     @Environment(\.dismiss) private var dismiss
 
@@ -27,6 +28,16 @@ struct SettingsView: View {
                         .disabled(store.isSaving)
                     }
                 }
+                Section {
+                    ShareLink(item: shotLog.text, subject: Text("Klarity shot log")) {
+                        Label("Share shot log", systemImage: "square.and.arrow.up")
+                    }
+                    Button("Clear shot log", role: .destructive) { shotLog.clear() }
+                } header: {
+                    Text("Hands-free test")
+                } footer: {
+                    Text("Why each hands-free photo was or wasn't taken. Send it after testing.")
+                }
                 Section("About") {
                     LabeledContent("Build", value: AppVersion.build)
                         .contentShape(Rectangle())
@@ -45,9 +56,8 @@ struct SettingsView: View {
                 }
             }
             .navigationDestination(isPresented: $showDebug) {
-                DebugScreen(camera: camera, auto: auto)
+                DebugScreen(camera: camera, smart: smart)
             }
         }
-        .tint(Theme.accent)
     }
 }
