@@ -70,3 +70,8 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
     phone still" vs "Wait for a still moment"; single "1×" lens chip.
   - Designer: polish pass (glide, lock haptic, fly-to-thumbnail, glass capsules, haptic map,
     Feel Lab, accent options), after the owner's results.
+- **Pick › guide › lock (build 32+): approved by all four** — Everyday user and Designer on first
+  review; Tester (5 blockers) and Photographer (2 blockers) after re-review of the fixes (reviews in
+  discussion.md). Honest gaps for the owner: no "level" cue; leading lines and colour contrast not
+  measured (brightness contrast only); tracking proven in simulation only. With a look-alike next
+  to it, a subject that moves while hidden stays lost until you tap again (safe by design).

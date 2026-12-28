@@ -325,6 +325,8 @@ final class SmartCamera: ObservableObject {
                              lastPerfLog: now, followUntil: started < 3 ? now + 2.5 : 0, frame: frame, subject: box)
         let snap = motion.snapshot
         s.lastTurn = (x: snap.turnX, y: snap.turnY)
+        s.lastTrackTime = now      // A slow first tracker frame mustn't look like a loss.
+        s.lastTrackWall = now
         session = s
         mode = .guide
         decider.reset()
