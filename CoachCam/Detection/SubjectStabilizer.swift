@@ -37,6 +37,8 @@ struct SubjectStabilizer {
         var box: CGRect
         var confidence: Double
         var eyesOpen: Bool?
+        var contrast: Double?
+        var luma: Double?
         var history: [Bool]
         var lastSeen: Double
         var speed: Double
@@ -74,6 +76,7 @@ struct SubjectStabilizer {
             } else {
                 tracks.append(Track(id: nextID, kind: candidate.kind, box: candidate.box,
                                     confidence: candidate.confidence, eyesOpen: candidate.eyesOpen,
+                                    contrast: candidate.contrast, luma: candidate.luma,
                                     history: [true], lastSeen: now, speed: 0,
                                     centers: [(now, candidate.box.center)]))
                 matched.insert(tracks.count - 1)
@@ -105,7 +108,7 @@ struct SubjectStabilizer {
         var stable = tracks
             .filter(\.isStable)
             .map { StableSubject(id: $0.id, kind: $0.kind, box: $0.box, confidence: $0.confidence,
-                                 eyesOpen: $0.eyesOpen, speed: $0.speed) }
+                                 eyesOpen: $0.eyesOpen, speed: $0.speed, contrast: $0.contrast, luma: $0.luma) }
         if landscapeIsOn {
             stable.append(.scene(confidence: landscape))
         }
@@ -133,6 +136,8 @@ struct SubjectStabilizer {
                            height: track.box.height + (candidate.box.height - track.box.height) * a)
         track.confidence += (candidate.confidence - track.confidence) * config.confidenceSmoothing
         if let eyes = candidate.eyesOpen { track.eyesOpen = eyes }
+        if let c = candidate.contrast { track.contrast = track.contrast.map { $0 + (c - $0) * 0.3 } ?? c }
+        if let l = candidate.luma { track.luma = track.luma.map { $0 + (l - $0) * 0.3 } ?? l }
         // Speed: how far the RAW centre moved over the last `speedWindow` seconds, in subject
         // heights per second. Frame-to-frame raw jitter made a still person read as moving
         // (build 25 diagnosis, cause 6); the smoothed box lagged so much that a walking person

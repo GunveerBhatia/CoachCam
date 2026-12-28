@@ -26,12 +26,21 @@ struct Candidate: Equatable {
     var confidence: Double
     /// For people with a visible face: are the eyes open? nil = unknown.
     var eyesOpen: Bool?
+    /// How much it stands out from what's right around it (brightness difference, 0–1). nil = not measured.
+    var contrast: Double?
+    /// Its average brightness (0–1). nil = not measured.
+    var luma: Double?
+    /// What it looks like (a tiny brightness pattern), only while following a picked shot.
+    var appearance: [Float]?
 
-    init(kind: SubjectKind, box: CGRect, confidence: Double, eyesOpen: Bool? = nil) {
+    init(kind: SubjectKind, box: CGRect, confidence: Double, eyesOpen: Bool? = nil,
+         contrast: Double? = nil, luma: Double? = nil) {
         self.kind = kind
         self.box = box
         self.confidence = confidence
         self.eyesOpen = eyesOpen
+        self.contrast = contrast
+        self.luma = luma
     }
 }
 
@@ -69,6 +78,10 @@ struct StableSubject: Equatable, Identifiable {
     var eyesOpen: Bool?
     /// How fast the smoothed box moves, in subject heights per second (0 = still).
     var speed: Double
+    /// How much it stands out from its surroundings (0–1, smoothed). nil = not measured.
+    var contrast: Double? = nil
+    /// Average brightness (0–1, smoothed). nil = not measured.
+    var luma: Double? = nil
 
     /// The whole frame as a subject (landscapes).
     static let sceneID = -1

@@ -3,14 +3,17 @@ import SwiftUI
 
 /// The camera screen: one smart camera.
 ///
-/// Shows only: viewfinder with ONE frame (the photo you'll get) and up to 2 dots for other
-/// shots, shutter, last-photo thumbnail, hands-free (right of the shutter), flip, lens buttons,
-/// More. Swipe on the viewfinder or tap a dot to change shot; tap a subject to keep it
-/// selected; tap empty space to release (and focus there).
+/// **Pick:** the viewfinder, up to 3 small live previews of the photos on offer (best first),
+/// shutter, last photo, hands-free, flip, lens buttons, More. Tap a preview, or tap anything in
+/// the viewfinder, to make it the shot.
+/// **Guide:** the other options hide; the target frame, one dashed line to it, the camera zooms
+/// as you line up; it locks with a soft haptic and sound. X or a tap outside the frame goes back.
 ///
 /// The shutter never waits for anything: the photo is taken first, kept safely in the app,
-/// and only then copied to Photos (asking permission the first time). With a frame on screen
-/// you get the framed photo (the full original stays recoverable); without one, the full photo.
+/// and only then copied to Photos (asking permission the first time). While guiding, if the
+/// whole target is on screen you get that framing (lined up or not; the full original stays
+/// recoverable); if part of it is off screen you get the whole view and a short note.
+/// With no pick, the whole view.
 ///
 /// The smart camera can be switched off on the hidden debug screen: then this is a plain
 /// camera (no analysis, no frame, no hands-free), to tell camera bugs from smart-camera bugs.
@@ -22,6 +25,8 @@ struct ShootScreen: View {
     @State private var smart = SmartCamera()
     @AppStorage(SettingsKey.smartCameraEnabled) private var smartOn = true
     @AppStorage(SettingsKey.handsFree) private var handsFree = false
+    @AppStorage(SettingsKey.lockSound) private var lockSound = true
+    @AppStorage(SettingsKey.guideEnabled) private var guideZoom = true
     /// The frame chosen at each shutter press, by press time (nil = full photo).
     @State private var framesByTap: [Double: CGRect?] = [:]
 
@@ -72,6 +77,8 @@ struct ShootScreen: View {
             connectCamera()
             camera.start()
             smart.handsFree = handsFree
+            smart.lockSound = lockSound
+            smart.guideZoomEnabled = guideZoom
             updateSmart()
             UIApplication.shared.isIdleTimerDisabled = true
             Task { await store.flush() }   // Photos left over from earlier (e.g. permission was off).
@@ -90,6 +97,8 @@ struct ShootScreen: View {
             }
         }
         .onChange(of: smartOn) { _, _ in updateSmart() }
+        .onChange(of: lockSound) { _, on in smart.lockSound = on }
+        .onChange(of: guideZoom) { _, on in smart.guideZoomEnabled = on }
         .onChange(of: handsFree) { _, on in
             smart.handsFree = on
             showToast(on ? "Hands-free on" : "Hands-free off")
@@ -120,14 +129,16 @@ struct ShootScreen: View {
 
     /// Your shutter tap (button, volume or Camera Control).
     private func shoot(tapTime: CFTimeInterval) {
-        let frame: CGRect? = smartOn ? smart.current?.frame : nil
+        let decision: (frame: CGRect?, note: String?) = smartOn ? smart.shutterFrame() : (nil, nil)
+        let frame = decision.frame
         framesByTap[tapTime] = .some(frame)
         camera.capturePhoto(tapTime: tapTime)
+        if let note = decision.note { showToast(note) }
         watchForPhoto(tapTime: tapTime, kind: "shutter")
         // Low light: the photo gathers light a little longer; say so (after the shot started).
         if camera.lowLight { toast = "Hold still…" }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if smartOn { smart.recordCapture(time: tapTime, manual: true) }
+        if smartOn { smart.recordCapture(time: tapTime, manual: true, frame: frame) }
     }
 
     private func connectCamera() {
@@ -136,7 +147,7 @@ struct ShootScreen: View {
             framesByTap[tapTime] = .some(shot.frame)
             camera.capturePhoto(tapTime: tapTime)
             watchForPhoto(tapTime: tapTime, kind: "hands-free")
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         }
         camera.onPhoto = { photo in
             Task { @MainActor in
@@ -219,17 +230,7 @@ struct ShootScreen: View {
 
     private var topBar: some View {
         HStack {
-            Button {
-                camera.flipCamera()
-                smart.cameraChanged()
-            } label: {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.title3.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-            .foregroundStyle(.white)
-            .accessibilityLabel(camera.position == .back ? "Switch to front camera" : "Switch to back camera")
+            FlipOrBackButton(smart: smart, camera: camera, smartOn: smartOn)
             Spacer()
             Button { showSettings = true } label: {
                 Image(systemName: "ellipsis")
@@ -249,12 +250,11 @@ struct ShootScreen: View {
             CameraPreview(camera: camera)
                 .gesture(tapGesture)
                 .simultaneousGesture(pinchGesture)
-                .simultaneousGesture(swipeGesture)
                 .accessibilityLabel("Viewfinder")
-                .accessibilityHint("Tap a subject to keep it in the frame. Pinch to zoom.")
+                .accessibilityHint("Tap anything to make it the shot. Pinch to zoom.")
 
             if smartOn {
-                ShotOverlay(smart: smart, camera: camera, handsFree: handsFree)
+                GuideOverlay(smart: smart, camera: camera, handsFree: handsFree)
             }
             if camera.shutterFlash {
                 Color.black.opacity(0.6).allowsHitTesting(false)
@@ -282,7 +282,9 @@ struct ShootScreen: View {
                         .accessibilityAddTraits(.isStaticText)
                 }
                 Spacer()
-                lensButtons.padding(.bottom, 12)
+                OnlyWhilePicking(smart: smart, smartOn: smartOn) {
+                    lensButtons.padding(.bottom, 12)
+                }
             }
             .padding(.horizontal, 12)
         }
@@ -292,9 +294,9 @@ struct ShootScreen: View {
     @ViewBuilder
     private var dotsRow: some View {
         if smartOn {
-            ShotDots(smart: smart)
+            ShotPreviews(smart: smart)
         } else {
-            Color.clear.frame(height: 44)
+            Color.clear.frame(height: 92)
         }
     }
 
@@ -356,14 +358,20 @@ struct ShootScreen: View {
 
     // MARK: - Gestures
 
-    /// Tap: selects the subject you tapped (it stays selected as you move). Tap on empty space
-    /// releases the selection and focuses there.
+    /// Tap. Picking: whatever you tap becomes the shot (and the camera focuses there).
+    /// Guiding: another subject becomes the shot; inside the frame focuses; anywhere else goes back.
     private var tapGesture: some Gesture {
         SpatialTapGesture().onEnded { value in
-            if smartOn, let upright = camera.uprightPoint(fromLayerPoint: value.location),
-               smart.tap(atUpright: upright, time: CACurrentMediaTime()) {
-                UISelectionFeedbackGenerator().selectionChanged()
-                return
+            if smartOn, let upright = camera.uprightPoint(fromLayerPoint: value.location) {
+                switch smart.tap(atUpright: upright, time: CACurrentMediaTime()) {
+                case .back:
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    return
+                case .picked:
+                    UISelectionFeedbackGenerator().selectionChanged()
+                case .focus:
+                    break
+                }
             }
             camera.focus(atLayerPoint: value.location)
             if smartOn { smart.userSetExposure() }   // Your exposure wins over face metering.
@@ -377,6 +385,7 @@ struct ShootScreen: View {
     private var pinchGesture: some Gesture {
         MagnifyGesture()
             .onChanged { value in
+                guard smart.mode == .pick || !smartOn else { return }   // The guide owns the zoom.
                 if pinchStartZoom == nil { pinchStartZoom = camera.zoom }
                 lastPinch = CACurrentMediaTime()
                 let target = (pinchStartZoom ?? 1) * value.magnification
@@ -385,20 +394,6 @@ struct ShootScreen: View {
             .onEnded { _ in
                 pinchStartZoom = nil
                 lastPinch = CACurrentMediaTime()
-            }
-    }
-
-    /// Horizontal swipe of 40 points or more: next or previous shot. Ignored during and just
-    /// after a pinch, so lifting one finger doesn't count as a swipe.
-    private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 40)
-            .onEnded { value in
-                guard smartOn, pinchStartZoom == nil, CACurrentMediaTime() - lastPinch > 0.4 else { return }
-                let dx = value.translation.width, dy = value.translation.height
-                guard abs(dx) >= 40, abs(dx) > abs(dy) * 1.5, smart.shots.count > 1 else { return }
-                let next = (smart.currentIndex + (dx < 0 ? 1 : -1) + smart.shots.count) % smart.shots.count
-                smart.show(index: next)
-                UISelectionFeedbackGenerator().selectionChanged()
             }
     }
 

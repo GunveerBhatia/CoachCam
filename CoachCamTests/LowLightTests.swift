@@ -208,7 +208,7 @@ final class LowLightHandsFreeTests: XCTestCase {
             var c = person
             c.box = c.box.offsetBy(dx: CGFloat(rng.gaussian() * 0.01), dy: CGFloat(rng.gaussian() * 0.01))
             planner.update(stabilizer.update(FrameObservation(time: t, candidates: [c], landscapeScore: 0)), time: t)
-            let shot = planner.current
+            let shot = planner.shots.first
             let luma = min(1, faceBase * pow(2, applied[0] / 2.2)) * (1 + rng.gaussian() * 0.03)
             let out = face.update(faceLuma: shot == nil ? nil : luma, faceCenter: CGPoint(x: 0.5, y: 0.3), time: t, dim: shutter >= 1.0 / 30)
             applied = [applied[1], out.bias]

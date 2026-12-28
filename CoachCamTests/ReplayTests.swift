@@ -40,7 +40,7 @@ final class ReplayTests: XCTestCase {
             }
             let stable = stabilizer.update(FrameObservation(time: t, candidates: noisy, landscapeScore: f.landscape))
             planner.update(stable, time: t)
-            let shot = planner.current
+            let shot = planner.shots.first
             let input = CaptureDecider.Inputs.make(shot: shot, time: t, rotationRate: f.rotation,
                                                    sharpness: f.sharpness * (1 + rng.gaussian() * 0.05),
                                                    fingerprint: f.fingerprint, paused: false)

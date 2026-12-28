@@ -14,6 +14,8 @@ import Vision
 final class FrameAnalyzer {
     /// Called on the main thread with each result.
     var onObservation: ((FrameObservation, Double) -> Void)?
+    /// Called on the main thread with fresh preview pictures, by shot id.
+    var onPreviews: (([String: CGImage]) -> Void)?
 
     /// Shared with the frame memory: where the current subject is (upright 0–1), for sharpness.
     let subjectRegion = SubjectRegion()
@@ -24,6 +26,9 @@ final class FrameAnalyzer {
     private var lastStart: Double = 0
     private var rate: Double = 8
     private var vision = true
+    private var previewRects: [String: CGRect] = [:]
+    private var wantAppearance = false
+    private let previewContext = CIContext(options: [.cacheIntermediates: false])
 
     // Only touched on `queue`.
     private let downscaler = FrameDownscaler()
@@ -59,6 +64,16 @@ final class FrameAnalyzer {
         lock.lock(); rate = hz; lock.unlock()
     }
 
+    /// The frames to show as live previews (upright 0–1, by shot id). Empty = none. Thread-safe.
+    func setPreviewRects(_ rects: [String: CGRect]) {
+        lock.lock(); previewRects = rects; lock.unlock()
+    }
+
+    /// Measure what each detection looks like (only while following a picked shot). Thread-safe.
+    func setWantAppearance(_ on: Bool) {
+        lock.lock(); wantAppearance = on; lock.unlock()
+    }
+
     /// Off = only brightness, fingerprint and motion (cheap); no Vision. Thread-safe.
     func setVisionEnabled(_ on: Bool) {
         lock.lock(); vision = on; lock.unlock()
@@ -71,21 +86,27 @@ final class FrameAnalyzer {
         let due = rate > 0 && !busy && now - lastStart >= 1 / rate
         if due { busy = true; lastStart = now }
         let useVision = vision
+        let rects = previewRects
+        let appearance = wantAppearance
         lock.unlock()
         guard due, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
         queue.async {
             let started = CACurrentMediaTime()
-            let observation = self.analyze(pixelBuffer, info: info, useVision: useVision)
+            let observation = self.analyze(pixelBuffer, info: info, useVision: useVision, appearance: appearance)
+            let previews = rects.isEmpty || self.tick % 2 == 0 ? [:] : self.makePreviews(pixelBuffer, rects: rects, info: info)
             let ms = (CACurrentMediaTime() - started) * 1000
             self.lock.lock(); self.busy = false; self.lock.unlock()
-            DispatchQueue.main.async { self.onObservation?(observation, ms) }
+            DispatchQueue.main.async {
+                self.onObservation?(observation, ms)
+                if !previews.isEmpty { self.onPreviews?(previews) }
+            }
         }
     }
 
     // MARK: - Analysis (on `queue`)
 
-    private func analyze(_ pixelBuffer: CVPixelBuffer, info: FrameInfo, useVision: Bool) -> FrameObservation {
+    private func analyze(_ pixelBuffer: CVPixelBuffer, info: FrameInfo, useVision: Bool, appearance: Bool) -> FrameObservation {
         tick += 1
         let geometry = FrameGeometry(rotationAngle: info.rotationAngle)
         var observation = FrameObservation(time: info.time, candidates: [], landscapeScore: landscapeScore)
@@ -174,6 +195,28 @@ final class FrameAnalyzer {
         for sign in Self.textClusters(textBoxes) {
             candidates.append(Candidate(kind: .object, box: sign, confidence: 0.85))
         }
+        // How much each thing stands out from what's right around it, how bright it is, and
+        // (while following a shot) what it looks like.
+        if let luma {
+            for i in candidates.indices {
+                let box = candidates[i].box.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                guard !box.isNull, box.width > 0, box.height > 0 else { continue }
+                let around = box.insetBy(dx: -box.width * 0.35, dy: -box.height * 0.35)
+                    .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                let inner = luma.mean(inSensorRect: geometry.sensorRect(fromUpright: box))
+                let outer = luma.mean(inSensorRect: geometry.sensorRect(fromUpright: around))
+                let ringArea = Double(around.area - box.area)
+                if ringArea > 1e-5 {
+                    let ring = (outer * Double(around.area) - inner * Double(box.area)) / ringArea
+                    candidates[i].contrast = abs(inner - ring)
+                }
+                candidates[i].luma = inner
+                if appearance {
+                    candidates[i].appearance = Appearance.signature(
+                        cells: luma.cells(inSensorRect: geometry.sensorRect(fromUpright: box), side: Appearance.side))
+                }
+            }
+        }
         observation.candidates = candidates
 
         if classifyNow {
@@ -185,6 +228,26 @@ final class FrameAnalyzer {
         }
         observation.landscapeScore = landscapeScore
         return observation
+    }
+
+    /// Small pictures of each preview frame, cut from this camera frame (about 200 px tall).
+    private func makePreviews(_ pixelBuffer: CVPixelBuffer, rects: [String: CGRect], info: FrameInfo) -> [String: CGImage] {
+        let geometry = FrameGeometry(rotationAngle: info.rotationAngle)
+        let upright = CIImage(cvPixelBuffer: pixelBuffer).oriented(geometry.visionOrientation)
+        let extent = upright.extent
+        var out: [String: CGImage] = [:]
+        for (id, r) in rects {
+            let crop = CGRect(x: extent.minX + r.minX * extent.width, y: extent.minY + (1 - r.maxY) * extent.height,
+                              width: r.width * extent.width, height: r.height * extent.height)
+                .intersection(extent)
+            guard !crop.isNull, crop.width >= 8, crop.height >= 8 else { continue }
+            let scale = min(1, 220 / crop.height)
+            let image = upright.cropped(to: crop)
+                .transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
+                .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            if let cg = previewContext.createCGImage(image, from: image.extent) { out[id] = cg }
+        }
+        return out
     }
 
     /// Groups nearby lines of text into one box each (a sign), padded a little because the

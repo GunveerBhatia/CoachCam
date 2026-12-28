@@ -288,6 +288,7 @@ final class CameraService: NSObject, ObservableObject {
             session.addInput(input)
             videoInput = input
             configureDefaults(for: device)
+            frameContext.set(device: device)
             let options = availableLenses(for: device)
             let startZoom = displayZoom(of: device)
             DispatchQueue.main.async {
@@ -569,11 +570,59 @@ final class CameraService: NSObject, ObservableObject {
         return device.minAvailableVideoZoomFactor * Self.zoomMultiplier(device)
     }
 
+    /// Display zooms where this camera swaps lenses (empty for a single lens).
+    var lensSwitches: [CGFloat] {
+        guard let device = videoInput?.device else { return [] }
+        let m = Self.zoomMultiplier(device)
+        return device.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat($0.doubleValue) * m }
+    }
+
+    /// The furthest the guide zooms: twice the longest lens (more would look soft), within
+    /// what the camera allows.
+    var maxGuideZoom: CGFloat {
+        let longest = lensSwitches.max() ?? 1
+        return max(minDisplayZoom, min(maxDisplayZoom, max(longest * 2, position == .front ? 1.5 : 3)))
+    }
+
+    private let guideZoomLock = NSLock()
+    private var guideZoomTarget: (zoom: CGFloat, rate: Float)?
+    private var guideZoomScheduled = false
+    private var lastGuideFactor: CGFloat = 0   // Only touched on sessionQueue.
+
+    /// The guide's zoom (display units): ramps smoothly toward `display` at `rate` doublings per
+    /// second. Called often; only the latest request is applied.
+    func guideZoom(to display: CGFloat, rate: Float) {
+        guideZoomLock.lock()
+        guideZoomTarget = (display, rate)
+        let schedule = !guideZoomScheduled
+        guideZoomScheduled = true
+        guideZoomLock.unlock()
+        guard schedule else { return }
+        sessionQueue.async {
+            self.guideZoomLock.lock()
+            let request = self.guideZoomTarget
+            self.guideZoomScheduled = false
+            self.guideZoomLock.unlock()
+            guard let request, let device = self.videoInput?.device else { return }
+            let factor = self.clampZoomFactor(request.zoom / Self.zoomMultiplier(device), for: device)
+            guard self.lastGuideFactor == 0 || abs(factor / self.lastGuideFactor - 1) > 0.004 else { return }
+            self.lastGuideFactor = factor
+            do {
+                try device.lockForConfiguration()
+                device.ramp(toVideoZoomFactor: factor, withRate: max(0.5, request.rate))
+                device.unlockForConfiguration()
+            } catch {
+                Log.error("Guide zoom failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
     /// Sets the zoom in display units (0.5, 1, 2, 4, 8…). `smooth` ramps like a lens tap.
     func setZoom(_ display: CGFloat, smooth: Bool) {
         sessionQueue.async {
             guard let device = self.videoInput?.device else { return }
             let factor = self.clampZoomFactor(display / Self.zoomMultiplier(device), for: device)
+            self.lastGuideFactor = 0
             do {
                 try device.lockForConfiguration()
                 if smooth {
@@ -818,7 +867,10 @@ extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate {
             let context = frameContext.snapshot()
             let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
             let time = hostSeconds(pts) ?? CACurrentMediaTime()
-            frameHandler(sampleBuffer, FrameInfo(rotationAngle: context.angle, isFrontCamera: context.isFront, time: time))
+            let lens = frameContext.lens(angle: context.angle)
+            frameHandler(sampleBuffer, FrameInfo(rotationAngle: context.angle, isFrontCamera: context.isFront, time: time,
+                                                 zoom: lens.zoom, fovX: lens.fovX, fovY: lens.fovY))
+            publishZoomIfChanged(lens.zoom)
         }
         publishFrameStatsIfDue()
     }
@@ -827,6 +879,18 @@ extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate {
                        from connection: AVCaptureConnection) {
         dropsInWindow += 1
         publishFrameStatsIfDue()
+    }
+
+    private var publishedZoom: CGFloat = 0
+    private var lastZoomPublish = 0.0
+
+    /// Keeps `zoom` (for the zoom label) in step while the guide zooms, ten times a second at most.
+    private func publishZoomIfChanged(_ z: CGFloat) {
+        let now = CACurrentMediaTime()
+        guard abs(z - publishedZoom) > 0.01, now - lastZoomPublish > 0.1 else { return }
+        publishedZoom = z
+        lastZoomPublish = now
+        DispatchQueue.main.async { self.zoom = z }
     }
 
     private func publishFrameStatsIfDue() {
@@ -847,6 +911,11 @@ struct FrameInfo {
     var isFrontCamera: Bool
     /// When the frame was captured, on the `CACurrentMediaTime()` clock (same as shutter taps).
     var time: Double
+    /// Display zoom (0.5, 1, 2…) when the frame arrived.
+    var zoom: CGFloat = 1
+    /// Field of view of this frame, radians, upright width and height (0 = unknown).
+    var fovX: Double = 0
+    var fovY: Double = 0
 }
 
 /// Thread-safe latest light reading (written on the session queue) and the subject's face
@@ -876,6 +945,33 @@ final class FrameContext {
     private let lock = NSLock()
     private var angle: CGFloat = 90   // Portrait until the rotation coordinator reports.
     private var isFront = false
+    private weak var device: AVCaptureDevice?
+    private var multiplier: CGFloat = 1
+    /// Horizontal field of view of the format at zoom factor 1, degrees (along the sensor's long side).
+    private var fovDegrees: Float = 0
+
+    func set(device: AVCaptureDevice?) {
+        lock.lock()
+        self.device = device
+        multiplier = device.map { CameraService.zoomMultiplier($0) } ?? 1
+        fovDegrees = device?.activeFormat.videoFieldOfView ?? 0
+        lock.unlock()
+    }
+
+    /// Display zoom and upright field of view (radians) right now.
+    func lens(angle: CGFloat) -> (zoom: CGFloat, fovX: Double, fovY: Double) {
+        lock.lock()
+        let d = device, m = multiplier, fov = fovDegrees
+        lock.unlock()
+        guard let d else { return (1, 0, 0) }
+        let factor = d.videoZoomFactor
+        guard fov > 1 else { return (factor * m, 0, 0) }
+        // Long side at this zoom; the short side is 3/4 of it (4:3 frames).
+        let long = 2 * atan(tan(Double(fov) * .pi / 360) / Double(factor))
+        let short = 2 * atan(tan(long / 2) * 0.75)
+        let portrait = Int((angle / 90).rounded()) % 2 != 0
+        return (factor * m, portrait ? short : long, portrait ? long : short)
+    }
 
     func set(angle: CGFloat) {
         lock.lock(); self.angle = angle; lock.unlock()

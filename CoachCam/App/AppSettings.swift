@@ -10,4 +10,10 @@ enum SettingsKey {
     /// Debug switch: framed photos go to Photos as one item with Revert to the original (on),
     /// or as the full original with the framed copy kept in Klarity (off).
     static let framedWithRevert = "framedWithRevert"
+    /// The short sound when the frame locks (on by default; the silent switch always wins).
+    static let lockSound = "lockSound"
+    /// How many times the guide has started (the "Follow the line" words show the first 3 times).
+    static let guidesStarted = "guidesStarted"
+    /// Debug switch: pick › guide › lock (on). Off = previews only, no guiding or zoom.
+    static let guideEnabled = "guideEnabled"
 }

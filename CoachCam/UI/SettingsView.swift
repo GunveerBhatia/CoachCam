@@ -7,6 +7,7 @@ struct SettingsView: View {
     @ObservedObject var store: PhotoStore
     let smart: SmartCamera
     @ObservedObject private var shotLog = ShotLog.shared
+    @AppStorage(SettingsKey.lockSound) private var lockSound = true
     @State private var showClearOriginals = false
     @State private var showClearLog = false
     @State private var showDebug = false
@@ -15,6 +16,18 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    ShareLink(item: shotLog.text, subject: Text("Klarity shot log")) {
+                        Label("Share log", systemImage: "square.and.arrow.up")
+                    }
+                } footer: {
+                    Text("What the camera saw and did: each pick, lock, loss and photo. Send it after testing.")
+                }
+                Section {
+                    Toggle("Lock sound", isOn: $lockSound)
+                } footer: {
+                    Text("A short sound when the frame locks. The silent switch always wins.")
+                }
                 Section("Photos") {
                     LabeledContent("Photos access", value: SystemPhotoLibrary.statusText)
                     if store.access == .denied {
@@ -48,19 +61,16 @@ struct SettingsView: View {
                     Text("Your photos in Photos stay. Only Klarity's extra copies are removed.")
                 }
                 Section {
-                    ShareLink(item: shotLog.text, subject: Text("Klarity shot log")) {
-                        Label("Share shot log", systemImage: "square.and.arrow.up")
-                    }
-                    Button("Clear shot log", role: .destructive) { showClearLog = true }
+                    Button("Clear log", role: .destructive) { showClearLog = true }
                         .confirmationDialog("Clear the shot log?", isPresented: $showClearLog, titleVisibility: .visible) {
                             Button("Clear log", role: .destructive) { shotLog.clear() }
                         } message: {
                             Text("Share it first if you haven't: the test results are in it.")
                         }
                 } header: {
-                    Text("Hands-free test")
+                    Text("Log")
                 } footer: {
-                    Text("Why each hands-free photo was or wasn't taken. Send it after testing.")
+                    Text("Clears the log you share above.")
                 }
                 Section("About") {
                     LabeledContent("Build", value: AppVersion.build)

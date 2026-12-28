@@ -7,6 +7,7 @@ struct DebugScreen: View {
     @ObservedObject var smart: SmartCamera
     @AppStorage(SettingsKey.smartCameraEnabled) private var smartOn = true
     @AppStorage(SettingsKey.framedWithRevert) private var framedWithRevert = true
+    @AppStorage(SettingsKey.guideEnabled) private var guideZoom = true
     @ObservedObject private var shotLog = ShotLog.shared
     @ObservedObject private var metrics = Metrics.shared
     @ObservedObject private var log = LogStore.shared
@@ -29,6 +30,15 @@ struct DebugScreen: View {
                 Text("Smart camera")
             } footer: {
                 Text("Off = a plain camera: no analysis, no frame, no hands-free, full photos only. Use it to tell camera bugs from smart-camera bugs.")
+            }
+
+            Section {
+                Toggle("Guide zooms with the lenses", isOn: $guideZoom)
+                Button("Show \"Follow the line\" again") { UserDefaults.standard.set(0, forKey: SettingsKey.guidesStarted) }
+            } header: {
+                Text("Pick › guide › lock (new, untested on a phone)")
+            } footer: {
+                Text("Off = the guide shows the frame and the line but never zooms (to tell tracking problems from zoom problems).")
             }
 
             Section {
