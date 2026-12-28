@@ -154,7 +154,9 @@ jobs:
             -destination "id=$UDID" \
             -derivedDataPath build-tests \
             CODE_SIGNING_ALLOWED=NO \
-            test-without-building 2>&1 | tee test.log | grep -E "Test Case .*(passed|failed)|Executed [0-9]+ test|error:"
+            test-without-building 2>&1 | tee test.log | grep -E "Test Case .*(passed|failed|skipped)|Executed [0-9]+ test|error:"
+          # Skipped = not verified here (needs a real iPhone). Never counted as passed.
+          grep -E "Test Case .*skipped" test.log | sed 's/^/::warning::UNVERIFIED (needs a real iPhone): /' || true
           # grep fails the step if no test results were printed at all.
 
       - name: Package .ipa

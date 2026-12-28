@@ -7,6 +7,8 @@ struct SettingsView: View {
     @ObservedObject var store: PhotoStore
     let smart: SmartCamera
     @ObservedObject private var shotLog = ShotLog.shared
+    @State private var showClearOriginals = false
+    @State private var showClearLog = false
     @State private var showDebug = false
     @Environment(\.dismiss) private var dismiss
 
@@ -28,11 +30,33 @@ struct SettingsView: View {
                         .disabled(store.isSaving)
                     }
                 }
+                // TEMPORARY until Edit → Revert is confirmed on the phone; then remove.
+                Section {
+                    LabeledContent("Full originals kept",
+                                   value: "\(store.keptOriginals.count) · \(ByteCountFormatter.string(fromByteCount: store.keptOriginals.bytes, countStyle: .file))")
+                    if store.keptOriginals.count > 0 {
+                        Button("Clear kept originals", role: .destructive) { showClearOriginals = true }
+                    }
+                } header: {
+                    Text("Safety copies")
+                } footer: {
+                    Text("For framed photos, Klarity also keeps the full original here until Edit → Revert in Photos is confirmed to work. Clearing them doesn't touch your photos in Photos.")
+                }
+                .confirmationDialog("Delete the kept originals?", isPresented: $showClearOriginals, titleVisibility: .visible) {
+                    Button("Delete \(store.keptOriginals.count) originals", role: .destructive) { store.clearKeptOriginals() }
+                } message: {
+                    Text("Your photos in Photos stay. Only Klarity's extra copies are removed.")
+                }
                 Section {
                     ShareLink(item: shotLog.text, subject: Text("Klarity shot log")) {
                         Label("Share shot log", systemImage: "square.and.arrow.up")
                     }
-                    Button("Clear shot log", role: .destructive) { shotLog.clear() }
+                    Button("Clear shot log", role: .destructive) { showClearLog = true }
+                        .confirmationDialog("Clear the shot log?", isPresented: $showClearLog, titleVisibility: .visible) {
+                            Button("Clear log", role: .destructive) { shotLog.clear() }
+                        } message: {
+                            Text("Share it first if you haven't: the test results are in it.")
+                        }
                 } header: {
                     Text("Hands-free test")
                 } footer: {
@@ -49,6 +73,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .onAppear { store.refreshKeptOriginals() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

@@ -94,9 +94,17 @@ struct ShootScreen: View {
             smart.handsFree = on
             showToast(on ? "Hands-free on" : "Hands-free off")
         }
-        // Never shoot by itself behind Settings or the photo viewer.
-        .onChange(of: showSettings) { _, _ in smart.handsFree = handsFree && !showSettings && !showViewer }
-        .onChange(of: showViewer) { _, _ in smart.handsFree = handsFree && !showSettings && !showViewer }
+        // Never shoot by itself behind Settings or the photo viewer, or when the app isn't active.
+        .onChange(of: showSettings) { _, _ in updatePause() }
+        .onChange(of: showViewer) { _, _ in updatePause() }
+        .onChange(of: scenePhase) { _, _ in updatePause() }
+    }
+
+    private func updatePause() {
+        smart.pausedBecause = showSettings ? "Settings open"
+            : showViewer ? "photo open"
+            : scenePhase != .active ? "app not active"
+            : nil
     }
 
     /// Starts or stops the smart camera, following the debug switch.
@@ -115,6 +123,7 @@ struct ShootScreen: View {
         let frame: CGRect? = smartOn ? smart.current?.frame : nil
         framesByTap[tapTime] = .some(frame)
         camera.capturePhoto(tapTime: tapTime)
+        watchForPhoto(tapTime: tapTime, kind: "shutter")
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if smartOn { smart.recordCapture(time: tapTime, manual: true) }
     }
@@ -124,6 +133,7 @@ struct ShootScreen: View {
             let tapTime = CACurrentMediaTime()
             framesByTap[tapTime] = .some(shot.frame)
             camera.capturePhoto(tapTime: tapTime)
+            watchForPhoto(tapTime: tapTime, kind: "hands-free")
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         }
         camera.onPhoto = { photo in
@@ -137,6 +147,10 @@ struct ShootScreen: View {
                     return cg.cropping(to: px).map { UIImage(cgImage: $0) } ?? image
                 }
                 let kept = await store.keep(data, fileExtension: photo.fileExtension, timing: photo.timing, frame: frame)
+                ShotLog.shared.add(String(format: "PHOTO #%d arrived %.2f s after the tap · %@ · %@", photo.timing.number,
+                                          CACurrentMediaTime() - photo.timing.tap,
+                                          frame.map { String(format: "framed %.0f%%×%.0f%% of the photo", $0.width * 100, $0.height * 100) } ?? "full photo",
+                                          kept.map { "kept safely (\($0.url.lastPathComponent))" } ?? "NOT written to storage — held in memory, Retry banner shown"))
                 lastImage = await preview.value
                 lastPhotoID = kept?.id
                 if store.access == .notAsked {
@@ -147,8 +161,18 @@ struct ShootScreen: View {
             }
         }
         camera.onCaptureError = { message in
+            ShotLog.shared.add("PHOTO FAILED: \(message)")
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             showToast(message)
+        }
+    }
+
+    /// If no photo has arrived 5 s after a press, say so in the shot log.
+    private func watchForPhoto(tapTime: CFTimeInterval, kind: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            if framesByTap.removeValue(forKey: tapTime) != nil {
+                ShotLog.shared.add("PHOTO MISSING: \(kind) press 5 s ago, no photo arrived")
+            }
         }
     }
 

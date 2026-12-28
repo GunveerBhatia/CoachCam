@@ -36,6 +36,16 @@ final class SmartCamera: ObservableObject {
             shotLog.add("Hands-free \(handsFree ? "ON" : "off")")
         }
     }
+    /// Why hands-free is paused although it's on (Settings or the photo open, app in the
+    /// background…). nil = not paused. Set by the screen.
+    var pausedBecause: String? {
+        didSet {
+            guard pausedBecause != oldValue else { return }
+            decider.reset()
+            meter = 0
+            if handsFree { shotLog.add(pausedBecause.map { "Hands-free paused: \($0)" } ?? "Hands-free resumed") }
+        }
+    }
     /// Hands-free takes a photo: the screen calls the camera exactly like the shutter does.
     var onAutoCapture: ((Shot) -> Void)?
 
@@ -165,7 +175,7 @@ final class SmartCamera: ObservableObject {
         let input = CaptureDecider.Inputs.make(
             shot: shot, time: observation.time, rotationRate: snapshot.rotationRate,
             sharpness: observation.subjectSharpness, fingerprint: observation.fingerprint,
-            paused: !handsFree || tooHot)
+            paused: !handsFree || tooHot || pausedBecause != nil)
         let result = decider.evaluate(input)
         lastResult = result
         if abs(result.meter - meter) > 0.01 || (result.meter == 0 && meter != 0) { meter = result.meter }
@@ -175,7 +185,8 @@ final class SmartCamera: ObservableObject {
             autoCaptures += 1
             hint = nil
             if let shot {
-                shotLog.add(String(format: "HANDS-FREE SHOT #%d after %.1f s · %@ · %@", autoCaptures, result.waiting,
+                shotLog.add(String(format: "HANDS-FREE SHOT #%d after %.1f s · shot %@ · %@ · %@ · %@", autoCaptures,
+                                   result.waiting, shot.id, result.repeatNumber == 0 ? "new scene" : "repeat \(result.repeatNumber)",
                                    describe(shot), terms(result.terms)))
                 onAutoCapture?(shot)
             }
@@ -233,6 +244,7 @@ final class SmartCamera: ObservableObject {
         let why: String
         switch reason {
         case .filling: why = "held back by: \(result.terms.score >= 0.7 ? "nothing (filling)" : result.terms.weakest)"
+        case .paused: why = "paused: " + (tooHot ? "phone is hot" : pausedBecause ?? "hands-free off")
         default: why = "blocked: \(reason.rawValue)"
         }
         shotLog.add(String(format: "waiting %.1f s · outline %.0f%% · %@ · %@", result.waiting, result.meter * 100,

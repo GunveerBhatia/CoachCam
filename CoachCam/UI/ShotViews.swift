@@ -18,10 +18,10 @@ struct ShotOverlay: View {
                 ZStack {
                     if cropped {
                         OutsideFrame(hole: frame)
-                            .fill(Color.black.opacity(0.28), style: FillStyle(eoFill: true))
+                            .fill(Color.black.opacity(0.18), style: FillStyle(eoFill: true))
                     }
                     RoundedRectangle(cornerRadius: 16)
-                        .stroke(Color.white, lineWidth: smart.isPinned ? 4 : 3)
+                        .stroke(smart.isPinned ? Theme.accent : Color.white, lineWidth: smart.isPinned ? 4 : 3)
                         .shadow(color: .black.opacity(0.45), radius: 2)
                         .frame(width: frame.width - 4, height: frame.height - 4)
                         .position(x: frame.midX, y: frame.midY)
@@ -34,7 +34,7 @@ struct ShotOverlay: View {
                     }
                     if smart.justCaptured {
                         RoundedRectangle(cornerRadius: 16)
-                            .stroke(Theme.accent, lineWidth: 5)
+                            .stroke(Color.white, lineWidth: 6)
                             .frame(width: frame.width - 4, height: frame.height - 4)
                             .position(x: frame.midX, y: frame.midY)
                     }

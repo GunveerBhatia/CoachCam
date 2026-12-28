@@ -17,7 +17,7 @@ import CoreGraphics
 /// Only two hard stops empty it: the phone moving fast (>0.5 rad/s) and heavy blur (sharpness
 /// below 0.35 of its best on two frames in a row).
 ///
-/// Repeats: after a photo, the same scene (same shot, centre moved <0.08, size within 20%,
+/// Repeats: after a photo, the same scene (centre moved <0.08, size within 20%,
 /// fingerprint within 10 bits) may be taken again after 4 s, once more 15 s later, then not
 /// until something changes. Any real change re-arms at once (after a 1 s pause).
 /// Manual photos count too (`recordCapture`).
@@ -90,6 +90,8 @@ struct CaptureDecider {
         var terms: Terms
         /// How long it's been trying (for the hint). 0 when not trying.
         var waiting: Double
+        /// On a capture: 0 = a new scene, 1–2 = a repeat of the same scene.
+        var repeatNumber = 0
     }
 
     private struct LastCapture {
@@ -122,7 +124,7 @@ struct CaptureDecider {
 
     /// Call for every photo taken (hands-free or manual).
     mutating func recordCapture(time: Double, shotID: String?, focus: CGRect, fingerprint: UInt64) {
-        let same = last.map { isSame($0, shotID: shotID, focus: focus, fingerprint: fingerprint) } ?? false
+        let same = shotID != nil && last.map { isSame($0, shotID: shotID, focus: focus, fingerprint: fingerprint) } ?? false
         let repeats = same ? (last?.repeats ?? 0) + 1 : 0
         last = LastCapture(time: time, shotID: shotID, focus: focus, fingerprint: fingerprint, repeats: repeats)
         meter = 0
@@ -192,7 +194,7 @@ struct CaptureDecider {
 
         if meter >= 1 - 1e-9 {
             recordCapture(time: input.time, shotID: shotID, focus: input.focus, fingerprint: input.fingerprint)
-            return Result(decision: .capture, meter: 1, terms: final, waiting: waiting)
+            return Result(decision: .capture, meter: 1, terms: final, waiting: waiting, repeatNumber: last?.repeats ?? 0)
         }
         return Result(decision: .wait(.filling), meter: meter, terms: final, waiting: waiting)
     }
@@ -223,7 +225,8 @@ struct CaptureDecider {
     }
 
     private func isSame(_ last: LastCapture, shotID: String?, focus: CGRect, fingerprint: UInt64) -> Bool {
-        guard last.shotID == shotID else { return false }
+        // Not keyed on the shot id: a still subject that's briefly lost comes back with a new id,
+        // and must still count as the same scene.
         let moved = last.focus.center.distance(to: focus.center)
         let lastArea = max(last.focus.area, 0.0001)
         let sizeChange = abs(focus.area / lastArea - 1)

@@ -192,3 +192,41 @@ Full list: [decisions.md](decisions.md) (2026-12-28).
 Biggest calls: the frame marks the subject and the full photo is saved; blur blocks a hands-free shot, closed eyes only hold it for 2 s.
 Re-arm: any real change, else two repeats and stop. Cut the "sharper moment" chip and custom shutter sound.
 Team recommends A with changes; the owner picks. No build is approved.
+
+---
+
+## Early build review — Designer
+
+**APPROVE for the early build**, with one small fix first. Layout matches A plus the owner's changes: black chrome, glass only on the floating buttons, hand icon right of the shutter (outlined off, amber fill on), one accent (`Theme.accent`), 44 pt dots hidden for a single shot, swipe across the whole viewfinder, dimming only outside a cropped frame, hints short ("Hold still", "Step back", "Move closer"). Nothing cluttered or generic.
+- **Fix before sending (iOS developer):** a held subject (`isPinned`) changes the white stroke only from 3 to 4 pt (ShotViews.swift:24). You can't see that on a phone, so the tap-to-select test can't be judged. The owner gave the accent to "lock": draw the held frame in `Theme.accent`. One line.
+- Dimming 0.28 is not "very light". Use about 0.18.
+- Polish pass: frame glide with 0.15 bounce that can change course mid-move; lock settles once with the success haptic (new subjects only); photo flies into the thumbnail instead of the black 0.6 flash; fill drains on a miss instead of cutting out.
+- Polish pass: lens chips (black 0.45) and the toast/hint capsules (black 0.6–0.7) should match the glass buttons. Fold the lens chips into one "1×" chip. Don't show a toast and a hint at once.
+- Polish pass: haptics are off-spec (soft for an auto shot, selection tick for the hands-free toggle). Map them to the four in SPEC §3 in the Feel Lab. Make the post-capture accent outline a white pulse so amber stays for lock, fill and hands-free only.
+- **Tester:** add "subject held" and "hands-free on, filling" to the phone test and screenshots. The accent is the only sign of either state, so check it against bright sky.
+
+---
+
+## Early build review — Tester
+
+**APPROVE for the early build once B1–B2 land** (log-only, about 15 lines, no logic change; I check the diff, no new review). No path found that loses a photo: capture → verified write to Unsaved Photos (frame file first) → Photos → delete only after Photos confirms; write failure holds the data in memory and shows a Retry banner. Manual shutter calls `capturePhoto` before any smart-camera or log work. Planner switch delay, stabilizer hysteresis and the meter keep things from flip-flopping. Steady, moving, shaky and blur cases are covered by tests.
+- **B1 (iOS developer):** the shared shot log stops at "HANDS-FREE SHOT". It never says whether a photo arrived. "Camera not ready", "Capture failed" and "kept/saved" only go to the main log. If the owner says "it fired but I got no photo", we can't tell why. Add one shot-log line per tap time: arrived/kept (framed or full), capture failed + reason, camera not ready.
+- **B2 (iOS developer):** the header in `ShotLog.text` gives the old formula (0.40/0.35/0.25). The code uses 0.35/0.30/0.35. A wrong formula in the one file we diagnose from is worse than none. Build the header from `CaptureDecider.Config`.
+- Note: opening Settings (for example, to share the log) logs "Hands-free OFF". When the phone is hot, the log says "blocked: hands-free off". Log the real cause: Settings/viewer open, or phone hot.
+- Note: the repeat rule keys on the shot id (track ids). If a still person is lost for more than 0.8 s, they get a new id, so the scene counts as "new" and it can shoot again every ~1.6 s. Put the shot id and "repeat n / new scene" in each HANDS-FREE SHOT line now. Before full R1, make `isSame` depend on focus and fingerprint only.
+- Note: hands-free keeps running in `.inactive` (Control Center, call banner). Pause it there too.
+- Note: `headCut` only uses the box edge. If a close waist-up or selfie box touches the top, the score is capped at 0.5 and the shot never fires. The log shows "head cut by the frame", so watch for it in the owner's log.
+- Challenge, **Image engineer / Product lead:** ReplayTests are hand-written detections, not licensed photos run through Vision (decision 16). That's fine for this build but not for R1 approval.
+- Agree with **Designer**: draw a held frame in the accent colour. A 3→4 pt stroke can't be checked on a phone.
+- Only a real iPhone can prove: hands-free actually fires (target: 8 of 10 steady tries within 2 s), real Vision jitter, gyro readings, front camera, heat pause, and whether Photos accepts the framed item with Revert (the fallback is in the log).
+
+---
+
+## Early build review — Everyday user
+
+**APPROVE for the early test build.** Point at someone, a white frame appears, press the big button: a framed photo in under 5 s, no explanation needed. The hand icon plus the "Hands-free on" message is clear enough, and "Share shot log" under "Hands-free test" in Settings is easy to find. Notes (none block this build):
+1. **Hands-free goes quiet without saying why**: nothing found (no frame), or the still-scene repeats have stopped. The owner may think it broke and report a false failure. Change: after 2 s with no frame, one hint "Point at a person or thing"; once when repeats stop, "Move to shoot again".
+2. **Designer:** you call "Hold still" short and fine, but it doesn't say who: me holding the phone, or the person posing? Change: "Hold the phone still" for shake or blur, "Wait for a still moment" when the subject moves.
+3. **iOS developer:** decision 11 says one "1×" chip that expands on tap and hides while filling. This build shows every lens chip all the time, on top of the photo. Switch to the single chip.
+4. **"Clear shot log" deletes with one tap, right under Share.** A tester could wipe the results before sending them. Add a confirm, or move it to the debug screen.
+5. I back the Designer's held-frame fix: in round 1 I asked that a held frame look different, and 3 pt vs 4 pt doesn't. A raised hand can also read as "stop"; see on the phone whether the owner gets it first try.

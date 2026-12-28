@@ -61,11 +61,17 @@ final class PhotoStore: ObservableObject {
     @Published private(set) var access: PhotoAccess
     @Published private(set) var problem: Problem?
     @Published private(set) var isSaving = false
+    /// Full originals kept in the app as a safety copy (see `originalsDirectory`).
+    @Published private(set) var keptOriginals = (count: 0, bytes: Int64(0))
 
     let directory: URL
     /// Framed versions kept in the app (only in `.originalPlusAppCopy` mode, or after Photos
     /// refused the framed item).
     let framedDirectory: URL
+    /// TEMPORARY safety net until the owner confirms Edit → Revert works on the phone: after a
+    /// framed photo is saved, the full original is also kept here. Settings shows the space
+    /// used and can clear it. Remove this once Revert is confirmed.
+    let originalsDirectory: URL
     /// Read at every save, so the debug switch applies right away.
     var framedSaveMode: () -> FramedSaveMode = { .editWithRevert }
     private let library: PhotoLibraryWriting
@@ -80,11 +86,15 @@ final class PhotoStore: ObservableObject {
         self.directory = directory
         self.library = library
         self.access = library.access
-        self.framedDirectory = framedDirectory
+        let framed = framedDirectory
             ?? directory.deletingLastPathComponent().appendingPathComponent("Framed", isDirectory: true)
+        self.framedDirectory = framed
+        self.originalsDirectory = framed.deletingLastPathComponent().appendingPathComponent("Originals", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: self.framedDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: originalsDirectory, withIntermediateDirectories: true)
         reload()
+        refreshKeptOriginals()
     }
 
     /// The real store: Documents/Unsaved Photos and the Photos app.
@@ -97,6 +107,28 @@ final class PhotoStore: ObservableObject {
                 ? .originalPlusAppCopy : .editWithRevert
         }
         return store
+    }
+
+    /// Recounts the safety copies of originals.
+    func refreshKeptOriginals() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: originalsDirectory,
+                                                                  includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        let bytes = files.reduce(Int64(0)) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        keptOriginals = (files.count, bytes)
+    }
+
+    /// Deletes the safety copies of originals (the photos themselves are in Photos).
+    func clearKeptOriginals() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: originalsDirectory, includingPropertiesForKeys: nil)) ?? []
+        for file in files { try? FileManager.default.removeItem(at: file) }
+        Log.info("Cleared \(files.count) kept originals")
+        refreshKeptOriginals()
+    }
+
+    /// The safety copy of this photo's original, if kept.
+    func keptOriginal(for id: String) -> URL? {
+        let url = originalsDirectory.appendingPathComponent(id)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     /// The framed copy kept in the app for this photo, if there is one.
@@ -299,12 +331,27 @@ final class PhotoStore: ObservableObject {
             try await library.saveImage(at: url)
             return
         }
+        // Safety copy of the full original first (until Revert is confirmed on the phone). If it
+        // can't be made, don't rely on Revert: the full original goes to Photos instead.
+        var safetyCopyMade = false
         if framedSaveMode() == .editWithRevert {
+            let safety = originalsDirectory.appendingPathComponent(photo.id)
+            do {
+                try? FileManager.default.removeItem(at: safety)
+                try FileManager.default.copyItem(at: url, to: safety)
+                safetyCopyMade = true
+            } catch {
+                Log.warn("Couldn't keep a safety copy of the original \(photo.id) (\(error.localizedDescription)); saving the full original to Photos")
+            }
+        }
+        if framedSaveMode() == .editWithRevert && safetyCopyMade {
             do {
                 try await library.saveFramed(original: url, framed: rendered.data, frame: frame)
-                Log.info("Saved framed \(photo.id) (\(rendered.width)×\(rendered.height)) with the original for Revert")
+                Log.info("Saved framed \(photo.id) (\(rendered.width)×\(rendered.height)) with the original for Revert; safety copy kept in Klarity")
+                refreshKeptOriginals()
                 return
             } catch {
+                try? FileManager.default.removeItem(at: originalsDirectory.appendingPathComponent(photo.id))
                 Log.warn("Photos refused the framed item for \(photo.id) (\(error.localizedDescription)); saving the original and keeping the framed version in Klarity")
             }
         }

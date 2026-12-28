@@ -166,10 +166,18 @@ final class PhotoStoreTests: XCTestCase {
         let library = FakePhotoLibrary(access: .allowed)
         let store = framedStore(library)
         let original = TestImages.quarters()
-        await store.keep(original, fileExtension: "jpg", frame: frame)
+        let maybeKept = await store.keep(original, fileExtension: "jpg", frame: frame)
+        let kept = try XCTUnwrap(maybeKept)
 
         await store.flush()
 
+        // Until Revert is confirmed on the phone, the full original also stays in the app.
+        let safety = try XCTUnwrap(store.keptOriginal(for: kept.id), "full original kept in Klarity")
+        XCTAssertEqual(try Data(contentsOf: safety), original)
+        XCTAssertEqual(store.keptOriginals.count, 1)
+        store.clearKeptOriginals()
+        XCTAssertNil(store.keptOriginal(for: kept.id))
+        XCTAssertEqual(store.keptOriginals.count, 0)
         XCTAssertEqual(library.framedItems.count, 1)
         XCTAssertEqual(library.savedContents.count, 0, "one item, not two")
         XCTAssertEqual(library.framedItems.first?.original, original, "original recoverable, byte for byte")
@@ -188,6 +196,7 @@ final class PhotoStoreTests: XCTestCase {
         await store.flush()
 
         XCTAssertEqual(library.savedContents, [original], "never lose the original")
+        XCTAssertNil(store.keptOriginal(for: kept.id), "no safety copy needed: the full original is in Photos")
         XCTAssertNotNil(store.framedCopy(for: kept.id), "framed version one tap away in Klarity")
         XCTAssertTrue(store.pending.isEmpty)
 

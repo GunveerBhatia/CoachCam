@@ -90,6 +90,11 @@ final class FrameRendererTests: XCTestCase {
 /// stored for Revert. Only a real iPhone can prove the Revert button itself.
 final class PhotosFramedSaveIntegrationTests: XCTestCase {
     func testFramedPhotoIsOneItemWithOriginalForRevert() async throws {
+        // UNVERIFIED — needs a real iPhone. The CI simulator won't give the test host Photos
+        // access (simctl privacy grant didn't take, builds 27–29), and the owner chose not to
+        // spend more builds on it. The owner's phone test checks Edit → Revert instead.
+        // Not passed: reported as skipped.
+        throw XCTSkip("UNVERIFIED — needs a real iPhone: framed photo in Photos with Edit → Revert to the original")
         // The workflow grants access with simctl; asking reads the real answer (the plain status
         // can be stale). Ten-second limit so a permission prompt can never hang CI.
         let status: PHAuthorizationStatus = await withCheckedContinuation { cont in

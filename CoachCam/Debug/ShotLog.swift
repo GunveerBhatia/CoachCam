@@ -32,10 +32,12 @@ final class ShotLog: ObservableObject {
 
     /// The whole log as text, with a short header.
     var text: String {
+        let c = CaptureDecider.Config()
+        func f(_ x: Double) -> String { String(format: "%.2f", x) }
         let header = """
         Klarity shot log — build \(AppVersion.build), \(Date().formatted(date: .abbreviated, time: .shortened))
-        Each line: time, then what happened. "score" = (0.40×phone steady + 0.35×sharp + 0.25×subject still) × framing × eyes.
-        The outline fills while the score is ≥ 0.70; a full outline takes the photo.
+        Each line: time, then what happened. "score" = (\(f(c.phoneWeight))×phone steady + \(f(c.sharpWeight))×sharp + \(f(c.stillWeight))×subject still) × framing × eyes.
+        The outline fills while the score is ≥ \(f(c.fireAt)); a full outline takes the photo. Every photo gets a "PHOTO" line saying if it arrived and was kept.
 
         """
         return header + lines.joined(separator: "\n") + "\n"
