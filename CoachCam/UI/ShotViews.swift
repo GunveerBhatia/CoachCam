@@ -45,8 +45,11 @@ struct GuideOverlay: View {
                        let line = GuideLine.segment(from: center, toward: CGPoint(x: frame.midX, y: frame.midY), avoiding: subject) {
                         DashedGuide(start: line.start, end: line.end)
                     }
-                    if let words = words(g) {
+                    let line = GuideLine.segment(from: center, toward: CGPoint(x: frame.midX, y: frame.midY), avoiding: subject)
+                    if let words = words(g, lineShown: line != nil) {
                         Text(words)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: geo.size.width - 64)
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14).padding(.vertical, 7)
                             .background(.black.opacity(0.6), in: Capsule())
@@ -63,7 +66,7 @@ struct GuideOverlay: View {
                     }
                 }
                 .foregroundStyle(.white)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: words(g))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: words(g, lineShown: true))
                 .onChange(of: g.lockCount) { _, _ in
                     UIAccessibility.post(notification: .announcement, argument: "Lined up")
                 }
@@ -74,10 +77,10 @@ struct GuideOverlay: View {
         .accessibilityLabel(accessibilityText)
     }
 
-    private func words(_ g: SmartCamera.GuideView) -> String? {
+    private func words(_ g: SmartCamera.GuideView, lineShown: Bool) -> String? {
         if g.searching { return "Looking for it…" }
         if g.locked { return smart.hint }
-        if g.followHint { return "Follow the line" }
+        if g.followHint && lineShown { return "Follow the line" }
         if g.showWords, let cue = g.cue { return cue.words }
         return smart.hint
     }

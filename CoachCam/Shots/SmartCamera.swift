@@ -311,7 +311,8 @@ final class SmartCamera: ObservableObject {
                               y: (frame.minY - box.minY) / max(box.height, 1e-4),
                               width: frame.width / max(box.width, 1e-4), height: frame.height / max(box.height, 1e-4))
         let started = UserDefaults.standard.integer(forKey: SettingsKey.guidesStarted)
-        UserDefaults.standard.set(started + 1, forKey: SettingsKey.guidesStarted)
+        // Only guides with a line count toward the 3 "Follow the line" hints.
+        if !shot.isScene { UserDefaults.standard.set(started + 1, forKey: SettingsKey.guidesStarted) }
         let zoom = camera.zoom
         var s = GuideSession(number: guideCount, shotID: shot.id, memberIDs: shot.memberIDs, kind: shot.main.kind,
                              isScene: shot.isScene, lock: TargetLock(kind: shot.main.kind, rect: box, appearance: nil),
@@ -430,7 +431,8 @@ final class SmartCamera: ObservableObject {
         s.frame = s.frame(for: box)
         let out = s.planner.update(GuidePlanner.Input(
             time: time, frame: s.frame, zoom: zoom, floorZoom: s.floorZoom, maxZoom: s.maxZoom,
-            lensSwitches: camera.lensSwitches, rotationRate: motion.snapshot.rotationRate, tracking: tracking))
+            lensSwitches: camera.lensSwitches, rotationRate: motion.snapshot.rotationRate, tracking: tracking,
+            lost: s.lock.status == .lost))
         if abs(out.zoom - zoom) > 0.002 {
             camera.guideZoom(to: out.zoom, rate: out.zoom > zoom ? 2 : 3)
         }
@@ -447,11 +449,12 @@ final class SmartCamera: ObservableObject {
             } else {
                 shotLog.add(String(format: "  locked again (%.1f s after picking)", time - s.startTime))
             }
-            LockFeedback.shared.locked(sound: lockSound)
+            // The sound once per guide (re-locks after a drift only get the haptic).
+            LockFeedback.shared.locked(sound: lockSound && s.lockCount == 1)
         } else if s.locked && !out.locked {
             s.locked = false
             meter = 0
-            shotLog.add("  lock released (\(tracking ? "drifted off" : "subject unsure"))")
+            shotLog.add("  lock released (\(s.lock.status == .lost ? "subject lost" : "drifted off"))")
         }
         if time - s.lastPerfLog >= 5 {
             s.lastPerfLog = time
@@ -480,7 +483,7 @@ final class SmartCamera: ObservableObject {
         s.lastPublish = now
         session = s
         let view = GuideView(frame: s.frame, subject: s.subject, cue: s.cue, showWords: s.showWords, locked: s.locked,
-                             searching: s.lock.status != .tracking, followHint: now < s.followUntil,
+                             searching: s.lock.status == .lost, followHint: now < s.followUntil,
                              lockCount: s.lockCount, isScene: s.isScene)
         if view != guide { guide = view }
     }
@@ -582,8 +585,8 @@ final class SmartCamera: ObservableObject {
                                           time: observation.time, dim: light.dim)
         applyFaceExposure(faceOut)
 
-        // Hands-free: only once the frame is locked, once per lock.
-        let locked = session?.locked ?? false
+        // Hands-free: only once the frame is locked and the subject is surely tracked, once per lock.
+        let locked = (session?.locked ?? false) && session?.lock.status == .tracking
         let fired = session?.firedThisLock ?? false
         let input = CaptureDecider.Inputs.make(
             shot: shot, time: observation.time, rotationRate: snapshot.rotationRate,

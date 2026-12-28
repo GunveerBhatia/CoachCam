@@ -69,6 +69,9 @@ struct GuidePlanner {
         var rotationRate: Double = 0
         /// The subject is being tracked (not unsure or lost).
         var tracking = true
+        /// Unsure for a second or more. A brief wobble (unsure, not lost) keeps the lock and the
+        /// zoom where they are; only a loss releases the lock and zooms out to look again.
+        var lost = false
     }
 
     struct Output: Equatable {
@@ -109,7 +112,8 @@ struct GuidePlanner {
         var target = input.zoom * config.fill / max(size, 0.01)
         target = min(target, input.zoom * fitFactor(f))
         target = min(max(target, input.floorZoom), input.maxZoom)
-        if !input.tracking { target = max(input.floorZoom, input.zoom / 1.3) }   // Unsure: widen the view to find it.
+        if input.lost { target = max(input.floorZoom, input.zoom / 1.3) }        // Lost: widen the view to find it.
+        else if !input.tracking { target = input.zoom }                         // Unsure: hold still.
         var next = input.zoom
         if target > input.zoom {
             next = min(target, input.zoom * pow(2, config.zoomInRate * dt))
@@ -135,7 +139,7 @@ struct GuidePlanner {
         let stillClose = abs(dx) <= config.unlockOffset && abs(dy) <= config.unlockOffset
         let wasLocked = locked
         if locked {
-            if !input.tracking || !stillClose || !whole { locked = false }
+            if input.lost || !stillClose || !whole { locked = false }
         } else if input.tracking, centred, fullEnough, whole {
             locked = true
         }

@@ -52,7 +52,7 @@ final class GuideTrackingTests: XCTestCase {
                            width: relative.width * b.width, height: relative.height * b.height)
             let o = planner.update(GuidePlanner.Input(time: time, frame: frame, zoom: zoom, floorZoom: 1, maxZoom: maxZoom,
                                                       lensSwitches: lensSwitches, rotationRate: rotationRate,
-                                                      tracking: lock.status == .tracking))
+                                                      tracking: lock.status == .tracking, lost: lock.status == .lost))
             out = o
             return o
         }
@@ -348,9 +348,9 @@ final class GuideTrackingTests: XCTestCase {
         XCTAssertEqual(lock.status, .lost)
         var planner = GuidePlanner()
         _ = planner.update(.init(time: 0, frame: CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.4), zoom: 3,
-                                 floorZoom: 1, maxZoom: 6, tracking: false))
+                                 floorZoom: 1, maxZoom: 6, tracking: false, lost: true))
         let out = planner.update(.init(time: 0.1, frame: CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.4), zoom: 3,
-                                       floorZoom: 1, maxZoom: 6, tracking: false))
+                                       floorZoom: 1, maxZoom: 6, tracking: false, lost: true))
         XCTAssertLessThan(out.zoom, 3, "zooms out to look again")
         XCTAssertFalse(out.locked)
     }
@@ -510,5 +510,22 @@ final class GuideHelpersTests: XCTestCase {
         XCTAssertFalse(subject.insetBy(dx: -9, dy: -9).contains(line!.end), "the arrow covers the subject")
         XCTAssertNil(GuideLine.segment(from: CGPoint(x: 280, y: 160), toward: CGPoint(x: 281, y: 161), avoiding: subject),
                      "no line when you're already on it")
+    }
+
+    /// A brief wobble (unsure for half a second) keeps the lock: no "Looking for it…", no second chime.
+    func testABriefWobbleKeepsTheLock() {
+        var p = GuidePlanner()
+        let centred = CGRect(x: 0.12, y: 0.1, width: 0.76, height: 0.8)
+        XCTAssertTrue(p.update(.init(time: 0, frame: centred, zoom: 4, floorZoom: 1, maxZoom: 6)).justLocked)
+        for k in 1...15 {
+            let out = p.update(.init(time: Double(k) / 30, frame: centred, zoom: 4, floorZoom: 1, maxZoom: 6, tracking: false))
+            XCTAssertTrue(out.locked, "dropped the lock on a wobble")
+            XCTAssertEqual(out.zoom, 4, accuracy: 1e-6, "zoomed during a wobble")
+        }
+        let back = p.update(.init(time: 0.6, frame: centred, zoom: 4, floorZoom: 1, maxZoom: 6))
+        XCTAssertTrue(back.locked)
+        XCTAssertFalse(back.justLocked, "would play the lock again")
+        let lost = p.update(.init(time: 1.7, frame: centred, zoom: 4, floorZoom: 1, maxZoom: 6, tracking: false, lost: true))
+        XCTAssertFalse(lost.locked)
     }
 }

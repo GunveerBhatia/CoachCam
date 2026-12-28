@@ -265,3 +265,14 @@ Nothing blocks. Nice-to-haves:
 5. Pinch does nothing while guiding, and nothing tells you why. Either let a pinch end the guide, or ignore it. Just don't let it feel broken.
 6. The toast "Part of the shot was off screen, so you got the whole view" is clear but long. Try "Got the whole view. Part was off screen."
 7. Settings: "Share log" at the top is right for testing. Move it to the debug screen before any non-test build.
+
+## Build 32 review — Designer
+
+**APPROVE once one line is fixed (iOS developer).** Line + small arrowhead, line stops before the subject, words opposite the subject, cue words after 2 s stuck, "Follow the line" first 3 guides, frame not SwiftUI-animated (1€ smoothed, zoom/gyro aware, 30 Hz), one soft haptic + original two-note sound (.ambient + .mixWithOthers, Settings toggle), Reduce Motion / VoiceOver / Dynamic Type handled. Clean, nothing generic.
+- **Blocking:** `searching` = `status != .tracking`. Any 1-frame unsure flashes "Looking for it…", hides the line, drops the lock, and re-locking replays the chime. Fix: searching only when lost (unsure ≥ 1 s); the gyro keeps the frame and line meanwhile.
+- Should fix: lock sound once per guide; "Follow the line" only when a line is drawn; don't count whole-scene picks toward the 3 tries.
+- Later: words capsule max width and wrap; zoom chip only while zooming; capsules match the glass buttons; haptics mapped to SPEC §3 in the Feel Lab.
+- Challenge, iOS developer: keep the visual lock until lost; hands-free stays blocked while unsure.
+- Tester: unit test that a 0.5 s unsure blip shows no words and plays no second chime.
+- Phone only: jitter and lag of frame and line, tracker wobble rate, haptic and sound feel, silent switch, mixing with music.
+- **iOS developer (done in build 32):** blocking fix + all three should-fixes + words capsule max width; wobble test added. Everyday user's "Turn left/right", shorter off-screen note, zoom chip only once locked also done.
