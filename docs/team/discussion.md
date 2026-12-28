@@ -180,7 +180,7 @@ Web check (listings and press, not tried): [Framed](https://appshunter.io/ios/ap
 **B**: clearest frame and progress, and no "Auto" label; shrink the coral button so it doesn't compete with the shutter.
 
 ## Open questions
-- Hands-free: off for a new user, then remembered. A surprise shot confuses.
+- Hands-free: off for a new user. A surprise shot confuses.
 - "Interesting": signs/text first; if unsure, show no dot.
 - Keep flip; lens chips only if tiny.
 
@@ -230,3 +230,14 @@ Team recommends A with changes; the owner picks. No build is approved.
 3. **iOS developer:** decision 11 says one "1×" chip that expands on tap and hides while filling. This build shows every lens chip all the time, on top of the photo. Switch to the single chip.
 4. **"Clear shot log" deletes with one tap, right under Share.** A tester could wipe the results before sending them. Add a confirm, or move it to the debug screen.
 5. I back the Designer's held-frame fix: in round 1 I asked that a held frame look different, and 3 pt vs 4 pt doesn't. A raised hand can also read as "stop"; see on the phone whether the owner gets it first try.
+
+---
+
+## Early build review — Photographer
+
+**APPROVE for the early test build** (its job is to prove hands-free fires and log why). Not yet approved for the full Release 1 build. What's right: 4:5 at ~70% height, 12% headroom, 55% floor with "Move closer", and the full photo when the subject is big. A cut head can never fire (its score tops out at 0.5, under the 0.7 needed). Closed eyes only slow the shot. Together/person/object, with the person first and identical frames merged. Repeats at 4 s, then 15 s, then stop, as decided. Fix before the full build:
+1. **Sideways photos get the wrong crop.** Detection boxes and the saved photo both follow the phone's tilt (horizon-level angle), but `FrameComposer` always assumes a 3:4 portrait photo. Held sideways, the "4:5" crop comes out about 7:5 and the fill maths is off. Change: when the capture angle is 0 or 180, use a 4:3 photo and a 5:4 frame. Tester: add one sideways shot to the phone test.
+2. **The blink timer starts at the wrong moment.** `ignoreEyesAfter` counts from when it started trying, so after 2 s of shake a blink is ignored at once and can become the photo. Change: count the 2 s from when the eyes first closed. If the eyes are closed on the firing frame, wait up to 0.3 s for an open-eyed frame. That's a delay, not a block.
+3. **"Move closer" only shows with hands-free on, after 2 s.** Someone shooting by hand never learns the frame is too small. **iOS developer:** show it whenever a too-small frame has held for 1 s, hands-free or not.
+4. **Framed photos may look flatter than the originals.** `FrameRenderer` writes a JPEG and likely drops the HDR gain map. Change: write HEIC and carry over the gain map, cropped to the frame. Tester: compare the framed photo with its Revert on an HDR screen.
+Notes: I agree with the Tester on `headCut` for close waist-up shots. If the owner's log shows it, judge a cut head from the face box, not the body box. Full-body frames leave 18% below the feet, which is fine. "Both" isn't checked for fitting together well (decision 5), but it falls back to the full photo, which is acceptable for now. A pose change may not re-arm hands-free, because the fingerprint covers the whole frame; watch the log for this.

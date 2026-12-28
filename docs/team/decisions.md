@@ -51,5 +51,22 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
 ## Approvals
 
 - Plan: approved by the owner (Direction A + changes above).
-- Everyday user, Photographer, Designer, Tester: early build — see the review section below
-  when it's added; full Release 1 build: not yet.
+- **Early test build (build 30): approved by all four** — Everyday user, Photographer, Designer,
+  Tester (reviews in discussion.md). Blocking fixes done before sending: Tester B1 (PHOTO line per
+  photo in the shot log) and B2 (log header from the real formula); Designer: held frame in the
+  accent. Also done: clear-log confirm, real pause causes, pause when inactive, repeat rule not
+  keyed on track ids, lighter dimming.
+- Owner (2026-12-28): the Photos framed-save integration test is **UNVERIFIED — needs a real
+  iPhone** (skipped on CI, not passed). Until the owner confirms Edit → Revert on the phone, the
+  full original of every framed photo is also kept in the app (Settings → Safety copies). Remove
+  that once Revert is confirmed.
+- Full Release 1 build: not yet approved. Saved for the next build:
+  - Photographer: sideways crop aspect (4:3 photo / 5:4 frame when held sideways); blink timer
+    from when eyes closed + wait ≤0.3 s for open eyes; "Move closer" without hands-free after 1 s;
+    framed render as HEIC keeping the HDR gain map.
+  - Tester: head cut judged from the face box for close shots; licensed real-photo replays through
+    Vision (decision 16).
+  - Everyday user: "Point at a person or thing" / "Move to shoot again" hints; clearer "Hold the
+    phone still" vs "Wait for a still moment"; single "1×" lens chip.
+  - Designer: polish pass (glide, lock haptic, fly-to-thumbnail, glass capsules, haptic map,
+    Feel Lab, accent options), after the owner's results.
