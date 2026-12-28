@@ -1,0 +1,147 @@
+import CoreGraphics
+
+/// Turns jumpy per-frame detections into steady subjects.
+///
+/// - A detection is matched to an existing track by overlap (same kind only).
+/// - A track only becomes a subject after it has been seen in `minHits` of the last
+///   `window` frames, so one-frame flukes never show up. It then stays a subject until it
+///   drops below `keepHits`, so a detector that misses some frames doesn't make it flicker.
+/// - Boxes and confidence are smoothed, so the frame on screen glides instead of jittering.
+/// - A track that isn't seen for `dropAfter` seconds is forgotten.
+/// - "Whole scene" (landscape) uses hysteresis: it turns on above `landscapeOn` and only
+///   turns off again below `landscapeOff`, so it doesn't flicker at the threshold.
+///
+/// Pure logic (no camera, no Vision), covered by unit tests.
+struct SubjectStabilizer {
+    struct Config {
+        var matchIoU: CGFloat = 0.3
+        var matchCenterDistance: CGFloat = 0.08   // Also match small boxes whose centres are this close.
+        var boxSmoothing: CGFloat = 0.35          // Weight of the newest box.
+        var confidenceSmoothing = 0.3
+        var speedSmoothing = 0.4
+        var window = 8
+        var minHits = 5                           // Hits (of `window`) to become a subject…
+        var keepHits = 3                          // …and to stay one (hysteresis).
+        var dropAfter = 0.8                       // Seconds unseen before a track is forgotten.
+        var landscapeSmoothing = 0.3
+        var landscapeOn = 0.35
+        var landscapeOff = 0.2
+    }
+
+    private struct Track {
+        let id: Int
+        let kind: SubjectKind
+        var box: CGRect
+        var confidence: Double
+        var eyesOpen: Bool?
+        var history: [Bool]
+        var lastSeen: Double
+        var lastRawCenter: CGPoint
+        var speed: Double
+        var isStable = false
+        var hits: Int { history.filter { $0 }.count }
+    }
+
+    var config = Config()
+    private var tracks: [Track] = []
+    private var nextID = 1
+    private var landscape = 0.0
+    private(set) var landscapeIsOn = false
+
+    init(config: Config = Config()) {
+        self.config = config
+    }
+
+    mutating func reset() {
+        tracks.removeAll()
+        landscape = 0
+        landscapeIsOn = false
+    }
+
+    /// Feeds one analysed frame; returns the subjects that are currently stable.
+    mutating func update(_ observation: FrameObservation) -> [StableSubject] {
+        let now = observation.time
+        var matched = Set<Int>()   // Track indexes already used this frame.
+
+        for candidate in observation.candidates.sorted(by: { $0.confidence > $1.confidence }) {
+            if let index = bestTrack(for: candidate, excluding: matched) {
+                matched.insert(index)
+                updateTrack(at: index, with: candidate, time: now)
+            } else {
+                tracks.append(Track(id: nextID, kind: candidate.kind, box: candidate.box,
+                                    confidence: candidate.confidence, eyesOpen: candidate.eyesOpen,
+                                    history: [true], lastSeen: now, lastRawCenter: candidate.box.center, speed: 0))
+                matched.insert(tracks.count - 1)
+                nextID += 1
+            }
+        }
+        for index in tracks.indices where !matched.contains(index) {
+            tracks[index].history.append(false)
+            trimHistory(at: index)
+        }
+        tracks.removeAll { now - $0.lastSeen > config.dropAfter }
+
+        // Landscape with hysteresis.
+        landscape += (observation.landscapeScore - landscape) * config.landscapeSmoothing
+        if landscapeIsOn {
+            if landscape < config.landscapeOff { landscapeIsOn = false }
+        } else if landscape > config.landscapeOn {
+            landscapeIsOn = true
+        }
+
+        for index in tracks.indices {
+            let hits = tracks[index].hits
+            if tracks[index].isStable {
+                if hits < config.keepHits { tracks[index].isStable = false }
+            } else if hits >= config.minHits {
+                tracks[index].isStable = true
+            }
+        }
+        var stable = tracks
+            .filter(\.isStable)
+            .map { StableSubject(id: $0.id, kind: $0.kind, box: $0.box, confidence: $0.confidence,
+                                 eyesOpen: $0.eyesOpen, speed: $0.speed) }
+        if landscapeIsOn {
+            stable.append(.scene(confidence: landscape))
+        }
+        return stable
+    }
+
+    private func bestTrack(for candidate: Candidate, excluding used: Set<Int>) -> Int? {
+        var best: (index: Int, score: CGFloat)?
+        for (index, track) in tracks.enumerated() where !used.contains(index) && track.kind == candidate.kind {
+            let overlap = track.box.iou(candidate.box)
+            let close = track.box.center.distance(to: candidate.box.center) < config.matchCenterDistance
+            guard overlap >= config.matchIoU || close else { continue }
+            let score = overlap + (close ? 0.01 : 0)
+            if best == nil || score > best!.score { best = (index, score) }
+        }
+        return best?.index
+    }
+
+    private mutating func updateTrack(at index: Int, with candidate: Candidate, time: Double) {
+        var track = tracks[index]
+        let a = config.boxSmoothing
+        track.box = CGRect(x: track.box.minX + (candidate.box.minX - track.box.minX) * a,
+                           y: track.box.minY + (candidate.box.minY - track.box.minY) * a,
+                           width: track.box.width + (candidate.box.width - track.box.width) * a,
+                           height: track.box.height + (candidate.box.height - track.box.height) * a)
+        track.confidence += (candidate.confidence - track.confidence) * config.confidenceSmoothing
+        if let eyes = candidate.eyesOpen { track.eyesOpen = eyes }
+        let dt = time - track.lastSeen
+        if dt > 0.001 {
+            let instant = Double(candidate.box.center.distance(to: track.lastRawCenter)) / dt
+            track.speed += (instant - track.speed) * config.speedSmoothing
+        }
+        track.lastRawCenter = candidate.box.center
+        track.lastSeen = time
+        track.history.append(true)
+        tracks[index] = track
+        trimHistory(at: index)
+    }
+
+    private mutating func trimHistory(at index: Int) {
+        let extra = tracks[index].history.count - config.window
+        if extra > 0 { tracks[index].history.removeFirst(extra) }
+    }
+}
