@@ -28,14 +28,19 @@ permissions:
 jobs:
   # Rollback copies, each created once and never changed afterwards:
   #   old-coachcam = last pre-v2 build (#18, commit 0bd4895)
-  #   m1-untested  = M1 as built in build 20, before any M2 code. Build 20 ran on d2fe36e, but
-  #                  the tag sits on 885845f (identical app code; d2fe36e only changed this
-  #                  workflow file, and the built-in token may not tag workflow changes).
+  #   m1-untested  = M1 as built in build 20 (d2fe36e), before any M2 code. The built-in token
+  #                  may only create a tag on the commit being built, so the tag goes on this
+  #                  run's commit, and only if its app code is byte-identical to d2fe36e.
   keep-rollback-builds:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Check out code (full history, to compare app code)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Create rollback releases if missing
         run: |
           set -euo pipefail
@@ -60,10 +65,18 @@ jobs:
           copy old-coachcam latest 0bd4895c7c4bc9ea54419d3472d6652937cfb7ea \
             "Old Coach Cam (build #18, before the v2 rewrite)" \
             "The last build before the v2 rewrite (commit 0bd4895). Install CoachCam.ipa with iloader → Import IPA to go back."
+          if gh release view m1-untested -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "m1-untested already exists"; exit 0
+          fi
+          if ! git diff --quiet d2fe36e4b14a9f4bc4d6c704adcbb9afb8dbc0f2 "$GITHUB_SHA" -- CoachCam CoachCamTests project.yml; then
+            echo "::error::App code at $GITHUB_SHA differs from build 20, so m1-untested can't be tagged here."
+            exit 1
+          fi
+          M1_TAG_SHA="$GITHUB_SHA"
           copy m1-untested build-20 d2fe36e4b14a9f4bc4d6c704adcbb9afb8dbc0f2 \
             "M1 (build 20, untested on phone)" \
-            "M1 exactly as built in build 20, before any M2 code. Install CoachCam.ipa with iloader → Import IPA to go back. (Built from d2fe36e; tagged on 885845f, which has identical app code.)" \
-            885845fa9b1653929720533e2344941a5d726fbf
+            "M1 exactly as built in build 20, before any M2 code. Install CoachCam.ipa with iloader → Import IPA to go back. (IPA built from d2fe36e; tagged on a later commit with byte-identical app code.)" \
+            "$M1_TAG_SHA"
 
   build:
     runs-on: macos-latest
