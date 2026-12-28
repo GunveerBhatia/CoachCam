@@ -241,3 +241,15 @@ Team recommends A with changes; the owner picks. No build is approved.
 3. **"Move closer" only shows with hands-free on, after 2 s.** Someone shooting by hand never learns the frame is too small. **iOS developer:** show it whenever a too-small frame has held for 1 s, hands-free or not.
 4. **Framed photos may look flatter than the originals.** `FrameRenderer` writes a JPEG and likely drops the HDR gain map. Change: write HEIC and carry over the gain map, cropped to the frame. Tester: compare the framed photo with its Revert on an HDR screen.
 Notes: I agree with the Tester on `headCut` for close waist-up shots. If the owner's log shows it, judge a cut head from the face box, not the body box. Full-body frames leave 18% below the feet, which is fine. "Both" isn't checked for fitting together well (decision 5), but it falls back to the full photo, which is acceptable for now. A pose change may not re-arm hands-free, because the fingerprint covers the whole frame; watch the log for this.
+
+## Pick › guide › lock build (build 32) — what changed, for review
+
+Owner approved the mockup with six changes (early shot, less on screen, cleaner previews, prove
+tracking first, smooth, one lock haptic + sound). Code: `Shots/SmartCamera.swift`,
+`Shots/GuidePlanner.swift`, `Detection/TargetLock.swift`, `Detection/SubjectTracker.swift`,
+`Detection/GyroShift.swift`, `Shots/ShotPlanner.swift`, `Crops/FrameComposer.swift`,
+`UI/ShotViews.swift` (GuideOverlay, DashedGuide, ShotPreviews), `UI/ShootScreen.swift`,
+`UI/LockFeedback.swift`, `UI/SettingsView.swift`. Tests: `CoachCamTests/GuideTrackingTests.swift`,
+`ShotPlannerTests.swift`.
+Honest gaps: no "level" cue yet; leading lines and colour contrast aren't measured (brightness
+contrast only); all tracking numbers come from simulation, not a phone.
