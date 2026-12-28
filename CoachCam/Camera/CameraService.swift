@@ -52,6 +52,11 @@ final class CameraService: NSObject, ObservableObject {
     var onPhoto: ((CapturedPhoto) -> Void)?
     /// Called on the main thread when a capture fails (the message is shown to you).
     var onCaptureError: ((String) -> Void)?
+    /// M2: called on the video queue for every camera frame (analysis and frame memory).
+    /// Must return quickly; heavy work goes to other queues. Nil = frames are only counted.
+    var frameHandler: ((CMSampleBuffer, FrameInfo) -> Void)?
+    /// How the phone is held and which camera is active (read on the video queue).
+    let frameContext = FrameContext()
 
     // MARK: AVFoundation objects
 
@@ -66,6 +71,8 @@ final class CameraService: NSObject, ObservableObject {
     private weak var previewLayer: AVCaptureVideoPreviewLayer?
     private(set) var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var previewRotationObservation: NSKeyValueObservation?
+    private var captureRotationObservation: NSKeyValueObservation?
+    private var maxExposureLevel: Double?      // Only touched on sessionQueue.
     private var inFlightCaptures: [Int64: PhotoCaptureProcessor] = [:]   // Only touched on sessionQueue.
     private var shotCounter = 0                                         // Only touched on sessionQueue.
 
@@ -338,6 +345,70 @@ final class CameraService: NSObject, ObservableObject {
                 }
             }
         }
+        captureRotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture,
+                                                         options: [.initial, .new]) { [weak self] c, _ in
+            self?.frameContext.set(angle: c.videoRotationAngleForHorizonLevelCapture)
+        }
+        frameContext.set(isFront: device.position == .front)
+    }
+
+    // MARK: - Coordinate conversion (main thread)
+
+    /// Screen point in the preview → upright photo coordinates (0–1, top-left origin).
+    func uprightPoint(fromLayerPoint point: CGPoint) -> CGPoint? {
+        guard let layer = previewLayer else { return nil }
+        let sensor = layer.captureDevicePointConverted(fromLayerPoint: point)
+        return FrameGeometry(rotationAngle: frameContext.snapshot().angle).upright(fromSensor: sensor)
+    }
+
+    /// Upright photo coordinates → screen point in the preview.
+    func layerPoint(fromUpright point: CGPoint) -> CGPoint? {
+        guard let layer = previewLayer else { return nil }
+        let sensor = FrameGeometry(rotationAngle: frameContext.snapshot().angle).sensor(fromUpright: point)
+        return layer.layerPointConverted(fromCaptureDevicePoint: sensor)
+    }
+
+    /// Upright rect → screen rect in the preview.
+    func layerRect(fromUpright rect: CGRect) -> CGRect? {
+        guard let a = layerPoint(fromUpright: CGPoint(x: rect.minX, y: rect.minY)),
+              let b = layerPoint(fromUpright: CGPoint(x: rect.maxX, y: rect.maxY)) else { return nil }
+        return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+    }
+
+    // MARK: - Faster shutter on motion (M2)
+
+    /// Caps the auto-exposure shutter speed (e.g. 1/250 s) so moving things stay sharp, or
+    /// removes the cap (nil). Only applied when the camera supports it in its current mode.
+    func setMaxExposure(_ seconds: Double?) {
+        sessionQueue.async {
+            guard seconds != self.maxExposureLevel, let device = self.videoInput?.device else { return }
+            guard device.exposureMode == .continuousAutoExposure || device.exposureMode == .autoExpose else {
+                Log.warn("Shutter cap skipped: exposure mode \(device.exposureMode.rawValue)")
+                return
+            }
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                if let seconds {
+                    let format = device.activeFormat
+                    let wanted = CMTime(seconds: seconds, preferredTimescale: 1_000_000)
+                    // Must lie within the format's range or AVFoundation throws.
+                    guard CMTimeCompare(wanted, format.minExposureDuration) >= 0,
+                          CMTimeCompare(wanted, format.maxExposureDuration) <= 0 else {
+                        Log.warn("Shutter cap 1/\(Int(1 / seconds)) s is outside this camera's range")
+                        return
+                    }
+                    device.activeMaxExposureDuration = wanted
+                    Log.info("Motion: shutter capped at 1/\(Int((1 / seconds).rounded())) s")
+                } else {
+                    device.activeMaxExposureDuration = .invalid   // Back to the camera's own choice.
+                    Log.info("Motion: shutter cap removed")
+                }
+                self.maxExposureLevel = seconds
+            } catch {
+                Log.error("Shutter cap failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     // MARK: - Lens and zoom
@@ -413,6 +484,7 @@ final class CameraService: NSObject, ObservableObject {
             }
             self.session.beginConfiguration()
             let ok = self.replaceInput(with: device)
+            self.maxExposureLevel = nil   // New camera starts without a cap.
             if ok { self.applySpeedFeatures() }
             self.session.commitConfiguration()
             if ok { self.applyPhotoDimensions(for: device) }
@@ -507,7 +579,7 @@ final class CameraService: NSObject, ObservableObject {
     }
 
     /// Converts a photo's timestamp to the same clock as `CACurrentMediaTime()`.
-    private func hostSeconds(_ time: CMTime) -> CFTimeInterval? {
+    fileprivate func hostSeconds(_ time: CMTime) -> CFTimeInterval? {
         guard time.isValid else { return nil }
         let host = CMClockGetHostTimeClock()
         let converted: CMTime
@@ -591,6 +663,12 @@ extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate {
             Metrics.shared.markFirstFrame()
         }
         framesInWindow += 1
+        if let frameHandler {
+            let context = frameContext.snapshot()
+            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+            let time = hostSeconds(pts) ?? CACurrentMediaTime()
+            frameHandler(sampleBuffer, FrameInfo(rotationAngle: context.angle, isFrontCamera: context.isFront, time: time))
+        }
         publishFrameStatsIfDue()
     }
 
@@ -608,5 +686,35 @@ extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate {
         framesInWindow = 0
         dropsInWindow = 0
         windowStart = now
+    }
+}
+
+/// Camera facts that travel with each frame to the analyzer.
+struct FrameInfo {
+    /// Rotation that makes the frame upright (0/90/180/270).
+    var rotationAngle: CGFloat
+    var isFrontCamera: Bool
+    /// When the frame was captured, on the `CACurrentMediaTime()` clock (same as shutter taps).
+    var time: Double
+}
+
+/// Thread-safe holder for "how is the phone held" and "which camera", written on the main
+/// thread and read on the video queue for every frame.
+final class FrameContext {
+    private let lock = NSLock()
+    private var angle: CGFloat = 90   // Portrait until the rotation coordinator reports.
+    private var isFront = false
+
+    func set(angle: CGFloat) {
+        lock.lock(); self.angle = angle; lock.unlock()
+    }
+
+    func set(isFront: Bool) {
+        lock.lock(); self.isFront = isFront; lock.unlock()
+    }
+
+    func snapshot() -> (angle: CGFloat, isFront: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        return (angle, isFront)
     }
 }
