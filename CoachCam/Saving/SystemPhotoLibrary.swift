@@ -23,6 +23,22 @@ final class SystemPhotoLibrary: PhotoLibraryWriting {
         }
     }
 
+    func saveFramed(original url: URL, framed: Data, frame: CGRect) async throws {
+        guard let adjustment = FrameRenderer.adjustmentPlist(frame: frame, bundleID: Bundle.main.bundleIdentifier ?? "com.gunveer.coachcam") else {
+            throw NSError(domain: "Klarity", code: 1, userInfo: [NSLocalizedDescriptionKey: "Couldn't describe the frame for Photos"])
+        }
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            let options = PHAssetResourceCreationOptions()
+            options.shouldMoveFile = false            // The store deletes its copy after this succeeds.
+            options.originalFilename = url.lastPathComponent
+            // Original (what Revert returns to) + the framed version shown + the edit's description.
+            request.addResource(with: .photo, fileURL: url, options: options)
+            request.addResource(with: .fullSizePhoto, data: framed, options: nil)
+            request.addResource(with: .adjustmentData, data: adjustment, options: nil)
+        }
+    }
+
     static func access(from status: PHAuthorizationStatus) -> PhotoAccess {
         switch status {
         case .authorized, .limited: return .allowed

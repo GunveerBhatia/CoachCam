@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import QuartzCore
 
@@ -14,12 +15,27 @@ protocol PhotoLibraryWriting: AnyObject {
     func requestAccess() async -> PhotoAccess
     /// Copies the file into Photos. Must not move or delete the file.
     func saveImage(at url: URL) async throws
+    /// Adds ONE item to Photos that shows the framed version, with the original file kept as
+    /// its original (Photos' Revert brings it back). Must not move or delete the file.
+    func saveFramed(original url: URL, framed: Data, frame: CGRect) async throws
+}
+
+/// How a framed photo goes to Photos.
+enum FramedSaveMode: String {
+    /// One item showing the framed photo; Revert in Photos gives the full original.
+    case editWithRevert
+    /// The full original goes to Photos; the framed version stays in Klarity (Framed folder).
+    case originalPlusAppCopy
 }
 
 /// A photo that is safe in the app's storage but not yet confirmed in Photos.
 struct PendingPhoto: Identifiable, Equatable {
     let url: URL
+    /// The frame you chose (upright 0–1). nil = the full photo.
+    var frame: CGRect?
     var id: String { url.lastPathComponent }
+    /// The small file next to the photo that remembers its frame.
+    var frameURL: URL { url.appendingPathExtension("frame") }
 }
 
 /// Keeps every photo safe until Photos has it.
@@ -47,27 +63,64 @@ final class PhotoStore: ObservableObject {
     @Published private(set) var isSaving = false
 
     let directory: URL
+    /// Framed versions kept in the app (only in `.originalPlusAppCopy` mode, or after Photos
+    /// refused the framed item).
+    let framedDirectory: URL
+    /// Read at every save, so the debug switch applies right away.
+    var framedSaveMode: () -> FramedSaveMode = { .editWithRevert }
     private let library: PhotoLibraryWriting
     private var flushAgain = false
     private var askingForAccess = false
     /// Timings of photos still on their way to Photos, by file name.
     private var timings: [String: ShotTiming] = [:]
     /// Last resort when the app's storage can't be written: photos kept in memory only.
-    private var unwritten: [(data: Data, fileExtension: String)] = []
+    private var unwritten: [(data: Data, fileExtension: String, frame: CGRect?)] = []
 
-    init(directory: URL, library: PhotoLibraryWriting) {
+    init(directory: URL, library: PhotoLibraryWriting, framedDirectory: URL? = nil) {
         self.directory = directory
         self.library = library
         self.access = library.access
+        self.framedDirectory = framedDirectory
+            ?? directory.deletingLastPathComponent().appendingPathComponent("Framed", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: framedDirectory, withIntermediateDirectories: true)
         reload()
     }
 
     /// The real store: Documents/Unsaved Photos and the Photos app.
     static func live() -> PhotoStore {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return PhotoStore(directory: docs.appendingPathComponent("Unsaved Photos", isDirectory: true),
-                          library: SystemPhotoLibrary())
+        let store = PhotoStore(directory: docs.appendingPathComponent("Unsaved Photos", isDirectory: true),
+                               library: SystemPhotoLibrary())
+        store.framedSaveMode = {
+            UserDefaults.standard.object(forKey: SettingsKey.framedWithRevert) as? Bool == false
+                ? .originalPlusAppCopy : .editWithRevert
+        }
+        return store
+    }
+
+    /// The framed copy kept in the app for this photo, if there is one.
+    func framedCopy(for id: String) -> URL? {
+        let url = framedDirectory.appendingPathComponent(Self.framedName(for: id))
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    nonisolated static func framedName(for id: String) -> String {
+        (id as NSString).deletingPathExtension + "_framed.jpg"
+    }
+
+    /// Adds a kept framed copy to Photos as its own item; the app copy is removed after.
+    func saveFramedCopyToPhotos(id: String) async -> Bool {
+        guard let url = framedCopy(for: id) else { return false }
+        do {
+            try await library.saveImage(at: url)
+            try? FileManager.default.removeItem(at: url)
+            Log.info("Framed copy of \(id) added to Photos")
+            return true
+        } catch {
+            Log.error("Couldn't add the framed copy of \(id) to Photos: \(error.localizedDescription)")
+            return false
+        }
     }
 
     var waitingCount: Int { pending.count + unwritten.count }
@@ -80,7 +133,17 @@ final class PhotoStore: ObservableObject {
         pending = files
             .filter { ["heic", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .map { PendingPhoto(url: $0) }
+            .map { PendingPhoto(url: $0, frame: Self.readFrame(at: $0.appendingPathExtension("frame"))) }
+    }
+
+    nonisolated static func readFrame(at url: URL) -> CGRect? {
+        guard let data = try? Data(contentsOf: url),
+              let values = try? JSONDecoder().decode([Double].self, from: data), values.count == 4 else { return nil }
+        return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
+    }
+
+    nonisolated static func frameData(_ frame: CGRect) -> Data {
+        (try? JSONEncoder().encode([Double(frame.minX), Double(frame.minY), Double(frame.width), Double(frame.height)])) ?? Data()
     }
 
     // MARK: Step 1 — keep
@@ -88,26 +151,30 @@ final class PhotoStore: ObservableObject {
     /// Writes the photo to the app's storage and confirms it. Returns the kept photo, or nil
     /// if it couldn't be written (then it's held in memory and `problem` explains).
     @discardableResult
-    func keep(_ data: Data, fileExtension: String, timing: ShotTiming? = nil) async -> PendingPhoto? {
+    func keep(_ data: Data, fileExtension: String, timing: ShotTiming? = nil, frame: CGRect? = nil) async -> PendingPhoto? {
         let url = directory.appendingPathComponent(Self.newFileName(fileExtension: fileExtension))
+        let frameURL = url.appendingPathExtension("frame")
         do {
             try await Task.detached(priority: .userInitiated) {
+                // The frame first: a photo file without its frame would save as the full photo.
+                if let frame { try Self.writeVerified(Self.frameData(frame), to: frameURL) }
                 try Self.writeVerified(data, to: url)
             }.value
         } catch {
             Log.error("Couldn't write photo to app storage: \(error.localizedDescription)")
-            unwritten.append((data, fileExtension))
+            try? FileManager.default.removeItem(at: frameURL)
+            unwritten.append((data, fileExtension, frame))
             problem = .storageFailed(message: "Your iPhone may be out of storage. Free up space, then tap Retry.")
             return nil
         }
-        let photo = PendingPhoto(url: url)
+        let photo = PendingPhoto(url: url, frame: frame)
         pending.append(photo)
         if var timing {
             timing.fileWritten = CACurrentMediaTime()
             timings[photo.id] = timing
             Metrics.shared.record(timing, final: true)
         }
-        Log.info("Photo kept in app: \(photo.id) (\(data.count / 1024) KB, confirmed)")
+        Log.info("Photo kept in app: \(photo.id) (\(data.count / 1024) KB, confirmed\(frame == nil ? ", full photo" : ", framed"))")
         return photo
     }
 
@@ -176,7 +243,7 @@ final class PhotoStore: ObservableObject {
         var lastError: String?
         for photo in pending {
             do {
-                try await library.saveImage(at: photo.url)
+                try await save(photo)
             } catch {
                 lastError = error.localizedDescription
                 Log.error("Photos save failed for \(photo.id): \(error.localizedDescription) — kept in app")
@@ -188,6 +255,7 @@ final class PhotoStore: ObservableObject {
             } catch {
                 Log.warn("Saved \(photo.id) to Photos but couldn't delete the app copy: \(error.localizedDescription)")
             }
+            try? FileManager.default.removeItem(at: photo.frameURL)
             pending.removeAll { $0.id == photo.id }
             if var timing = timings.removeValue(forKey: photo.id) {
                 timing.savedToPhotos = CACurrentMediaTime()
@@ -213,15 +281,54 @@ final class PhotoStore: ObservableObject {
         }
     }
 
+    /// One photo to Photos. A framed photo becomes one item showing the frame, with the
+    /// original kept for Revert. If Photos refuses that (or the switch says so), the full
+    /// original goes to Photos and the framed version stays in the app, one tap away.
+    private func save(_ photo: PendingPhoto) async throws {
+        guard let frame = photo.frame else {
+            try await library.saveImage(at: photo.url)
+            return
+        }
+        let url = photo.url
+        let rendered = await Task.detached(priority: .userInitiated) { () -> FrameRenderer.Rendered? in
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return FrameRenderer.render(data, frame: frame)
+        }.value
+        guard let rendered else {
+            Log.error("Couldn't make the framed version of \(photo.id); saving the full photo")
+            try await library.saveImage(at: url)
+            return
+        }
+        if framedSaveMode() == .editWithRevert {
+            do {
+                try await library.saveFramed(original: url, framed: rendered.data, frame: frame)
+                Log.info("Saved framed \(photo.id) (\(rendered.width)×\(rendered.height)) with the original for Revert")
+                return
+            } catch {
+                Log.warn("Photos refused the framed item for \(photo.id) (\(error.localizedDescription)); saving the original and keeping the framed version in Klarity")
+            }
+        }
+        // Original to Photos; framed copy kept in the app.
+        let copy = framedDirectory.appendingPathComponent(Self.framedName(for: photo.id))
+        do {
+            try Self.writeVerified(rendered.data, to: copy)
+        } catch {
+            Log.warn("Couldn't keep the framed copy of \(photo.id): \(error.localizedDescription)")
+        }
+        try await library.saveImage(at: url)
+        Log.info("Saved original \(photo.id) to Photos; framed copy kept in Klarity")
+    }
+
     /// Tries again to write photos that only exist in memory.
     private func retryUnwritten() {
         guard !unwritten.isEmpty else { return }
-        var stillUnwritten: [(data: Data, fileExtension: String)] = []
+        var stillUnwritten: [(data: Data, fileExtension: String, frame: CGRect?)] = []
         for item in unwritten {
             let url = directory.appendingPathComponent(Self.newFileName(fileExtension: item.fileExtension))
             do {
+                if let frame = item.frame { try Self.writeVerified(Self.frameData(frame), to: url.appendingPathExtension("frame")) }
                 try Self.writeVerified(item.data, to: url)
-                pending.append(PendingPhoto(url: url))
+                pending.append(PendingPhoto(url: url, frame: item.frame))
                 Log.info("Wrote a photo that was held in memory: \(url.lastPathComponent)")
             } catch {
                 stillUnwritten.append(item)

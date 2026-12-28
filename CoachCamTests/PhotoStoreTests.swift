@@ -6,7 +6,10 @@ final class FakePhotoLibrary: PhotoLibraryWriting {
     var access: PhotoAccess
     var answerOnRequest: PhotoAccess = .allowed
     var failSaves = false
+    var failFramed = false
     private(set) var savedContents: [Data] = []
+    /// Framed items: (original bytes, framed bytes, frame).
+    private(set) var framedItems: [(original: Data, framed: Data, frame: CGRect)] = []
     private(set) var requestCount = 0
 
     init(access: PhotoAccess) { self.access = access }
@@ -20,6 +23,13 @@ final class FakePhotoLibrary: PhotoLibraryWriting {
     func saveImage(at url: URL) async throws {
         if failSaves { throw NSError(domain: "FakePhotos", code: 1, userInfo: [NSLocalizedDescriptionKey: "Photos is busy"]) }
         savedContents.append(try Data(contentsOf: url))   // Must still exist while Photos copies it.
+    }
+
+    func saveFramed(original url: URL, framed: Data, frame: CGRect) async throws {
+        if failSaves || failFramed {
+            throw NSError(domain: "FakePhotos", code: 2, userInfo: [NSLocalizedDescriptionKey: "Photos refused the edit"])
+        }
+        framedItems.append((try Data(contentsOf: url), framed, frame))
     }
 }
 
@@ -139,6 +149,83 @@ final class PhotoStoreTests: XCTestCase {
         await second.flush()
         XCTAssertEqual(library.savedContents, [photoData(3), photoData(4)], "Saved in the order taken")
         XCTAssertTrue(filesOnDisk().isEmpty)
+    }
+
+    // MARK: Framed photos
+
+    private func framedStore(_ library: FakePhotoLibrary, mode: FramedSaveMode = .editWithRevert) -> PhotoStore {
+        let store = PhotoStore(directory: directory, library: library,
+                               framedDirectory: directory.appendingPathComponent("Framed"))
+        store.framedSaveMode = { mode }
+        return store
+    }
+
+    private let frame = CGRect(x: 0.1, y: 0.1, width: 0.6, height: 0.6)
+
+    func testFramedPhotoIsOneItemWithTheUntouchedOriginal() async throws {
+        let library = FakePhotoLibrary(access: .allowed)
+        let store = framedStore(library)
+        let original = TestImages.quarters()
+        await store.keep(original, fileExtension: "jpg", frame: frame)
+
+        await store.flush()
+
+        XCTAssertEqual(library.framedItems.count, 1)
+        XCTAssertEqual(library.savedContents.count, 0, "one item, not two")
+        XCTAssertEqual(library.framedItems.first?.original, original, "original recoverable, byte for byte")
+        XCTAssertEqual(TestImages.size(library.framedItems.first?.framed ?? Data()), CGSize(width: 360, height: 480))
+        XCTAssertTrue(store.pending.isEmpty)
+    }
+
+    func testIfPhotosRefusesTheEditTheOriginalIsSavedAndFramedKeptInApp() async throws {
+        let library = FakePhotoLibrary(access: .allowed)
+        library.failFramed = true
+        let store = framedStore(library)
+        let original = TestImages.quarters()
+        let maybeKept = await store.keep(original, fileExtension: "jpg", frame: frame)
+        let kept = try XCTUnwrap(maybeKept)
+
+        await store.flush()
+
+        XCTAssertEqual(library.savedContents, [original], "never lose the original")
+        XCTAssertNotNil(store.framedCopy(for: kept.id), "framed version one tap away in Klarity")
+        XCTAssertTrue(store.pending.isEmpty)
+
+        let added = await store.saveFramedCopyToPhotos(id: kept.id)
+        XCTAssertTrue(added)
+        XCTAssertEqual(library.savedContents.count, 2)
+        XCTAssertNil(store.framedCopy(for: kept.id))
+    }
+
+    func testOriginalPlusAppCopyMode() async throws {
+        let library = FakePhotoLibrary(access: .allowed)
+        let store = framedStore(library, mode: .originalPlusAppCopy)
+        let original = TestImages.quarters()
+        let maybeKept = await store.keep(original, fileExtension: "jpg", frame: frame)
+        let kept = try XCTUnwrap(maybeKept)
+        await store.flush()
+        XCTAssertEqual(library.savedContents, [original])
+        XCTAssertTrue(library.framedItems.isEmpty)
+        XCTAssertNotNil(store.framedCopy(for: kept.id))
+    }
+
+    func testNoFrameSavesTheFullPhoto() async throws {
+        let library = FakePhotoLibrary(access: .allowed)
+        let store = framedStore(library)
+        await store.keep(photoData(), fileExtension: "heic")
+        await store.flush()
+        XCTAssertEqual(library.savedContents, [photoData()])
+        XCTAssertTrue(library.framedItems.isEmpty)
+    }
+
+    func testFrameSurvivesARestart() async throws {
+        let first = framedStore(FakePhotoLibrary(access: .denied))
+        await first.keep(TestImages.quarters(), fileExtension: "jpg", frame: frame)
+        let library = FakePhotoLibrary(access: .allowed)
+        let second = framedStore(library)
+        XCTAssertEqual(second.pending.first?.frame?.minX ?? 0, 0.1, accuracy: 1e-9)
+        await second.flush()
+        XCTAssertEqual(library.framedItems.count, 1)
     }
 
     func testFileNamesSortInShootingOrderAndAreUnique() {
