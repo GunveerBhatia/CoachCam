@@ -40,8 +40,11 @@ subject lock, crops, autosave) goes in testable types with no UIKit/AVFoundation
   `Payload/CoachCam.app` into `CoachCam.ipa` → prerelease `build-N` (N = run number, also
   the app's build number shown in Settings). `main` also updates the rolling `latest`.
 - Unit tests: `CoachCamTests` (hosted by the app; the app shows a blank screen under tests).
-- Releases can't be created from this container (403); the workflow creates them.
-  `old-coachcam` = the last pre-v2 build (#18, commit 0bd4895) for rollback.
+- Releases and tags can't be created from this container (403); the workflow creates them.
+  The workflow's token may only create a tag on the commit being built (tags on older
+  commits that changed workflow files are refused). Rollback releases:
+  `old-coachcam` = last pre-v2 build (#18, 0bd4895); `m1-untested` = M1 build 20 (IPA from
+  d2fe36e, tag on e04ef70, identical app code).
 - This Linux container cannot compile iOS code. Push, then read the run:
   `gh api "repos/GunveerBhatia/CoachCam/actions/runs?per_page=5"` and
   `gh api repos/GunveerBhatia/CoachCam/actions/runs/<id>/jobs` → job logs at
@@ -54,6 +57,8 @@ subject lock, crops, autosave) goes in testable types with no UIKit/AVFoundation
 - One milestone at a time (SPEC → MILESTONES). After each: green build, IPA link,
   5–8 step phone test, list of unfinished items, then **stop and wait** for results.
 - Keep the hidden debug screen working (Settings → hold the Build row 2 s): launch time,
-  shutter delay, dropped frames, camera features, shareable log.
+  shutter delay, dropped frames, camera features, shareable log, and the
+  "Auto features (M2)" switch (off = behaves like M1). Each new milestone gets a similar
+  off switch until it's tested on the phone.
 - Photo saving lives in `Saving/PhotoStore.swift`: write to Documents/Unsaved Photos and
   verify → copy to Photos → delete the app copy only after Photos confirms. Don't bypass it.
