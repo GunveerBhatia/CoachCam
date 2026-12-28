@@ -62,14 +62,13 @@ final class AutoHelpersTests: XCTestCase {
 
     func testMotionShutterHysteresisAndDarkness() {
         var p = MotionShutterPolicy()
-        XCTAssertEqual(p.update(motion: 0.1, brightness: 0.5), .normal)
-        XCTAssertEqual(p.update(motion: 0.3, brightness: 0.5), .fast)
-        XCTAssertEqual(p.update(motion: 0.2, brightness: 0.5), .fast, "Stays fast between the thresholds")
-        XCTAssertEqual(p.update(motion: 0.7, brightness: 0.5), .faster)
-        XCTAssertEqual(p.update(motion: 0.5, brightness: 0.5), .faster)
-        XCTAssertEqual(p.update(motion: 0.3, brightness: 0.5), .fast)
-        XCTAssertEqual(p.update(motion: 0.05, brightness: 0.5), .normal)
-        XCTAssertEqual(p.update(motion: 0.9, brightness: 0.1), .normal, "Never in dim light")
+        XCTAssertEqual(p.update(motion: 0.1), .normal)
+        XCTAssertEqual(p.update(motion: 0.3), .fast)
+        XCTAssertEqual(p.update(motion: 0.2), .fast, "Stays fast between the thresholds")
+        XCTAssertEqual(p.update(motion: 0.7), .faster)
+        XCTAssertEqual(p.update(motion: 0.5), .faster)
+        XCTAssertEqual(p.update(motion: 0.3), .fast)
+        XCTAssertEqual(p.update(motion: 0.05), .normal)
         XCTAssertEqual(MotionShutterPolicy.Level.faster.maxExposure, 1.0 / 250)
     }
 

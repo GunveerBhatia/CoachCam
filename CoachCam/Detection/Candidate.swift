@@ -49,6 +49,15 @@ struct FrameObservation {
     var frameChange: Double = 0
     /// Sharpness of the current subject (or the middle of the frame); compare over time only.
     var subjectSharpness: Double = 0
+    /// Faces found this frame, with how bright each one is (for face exposure).
+    var faces: [FaceSample] = []
+}
+
+/// One face: where it is (upright 0–1) and its brightness (preview luma 0–1, inner part of
+/// the face so hair and background don't count).
+struct FaceSample: Equatable {
+    var box: CGRect
+    var luma: Double
 }
 
 /// A subject that has been seen consistently over several frames.

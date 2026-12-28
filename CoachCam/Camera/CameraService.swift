@@ -47,6 +47,9 @@ final class CameraService: NSObject, ObservableObject {
     @Published private(set) var shutterFlash = false
     /// Which speed features are really on, e.g. ["Zero shutter lag: on", …]. For the debug screen.
     @Published private(set) var featureReport: [String] = []
+    /// Low light (from the camera's real ISO and shutter time): photos use `.quality`
+    /// processing and fast capture is off. Changes rarely (hysteresis + hold).
+    @Published private(set) var lowLight = false
 
     /// Called on the main thread with every finished photo.
     var onPhoto: ((CapturedPhoto) -> Void)?
@@ -57,6 +60,8 @@ final class CameraService: NSObject, ObservableObject {
     var frameHandler: ((CMSampleBuffer, FrameInfo) -> Void)?
     /// How the phone is held and which camera is active (read on the video queue).
     let frameContext = FrameContext()
+    /// Latest exposure reading and light state, readable from any thread.
+    let light = LightBox()
 
     // MARK: AVFoundation objects
 
@@ -73,6 +78,13 @@ final class CameraService: NSObject, ObservableObject {
     private var previewRotationObservation: NSKeyValueObservation?
     private var captureRotationObservation: NSKeyValueObservation?
     private var maxExposureLevel: Double?      // Only touched on sessionQueue.
+    /// The cap the motion policy asks for; applied only while `lightPolicy` allows it.
+    private var wantedCap: Double?             // Only touched on sessionQueue.
+    private var lightPolicy = LightPolicy()    // Only touched on sessionQueue.
+    private var lightTimer: DispatchSourceTimer?
+    /// Face metering moved the exposure point (so it must be put back when the face goes).
+    private var faceMetering = false           // Only touched on sessionQueue.
+    private var appliedBias: Float = 0         // Only touched on sessionQueue.
     private var inFlightCaptures: [Int64: PhotoCaptureProcessor] = [:]   // Only touched on sessionQueue.
     private var shotCounter = 0                                         // Only touched on sessionQueue.
 
@@ -206,6 +218,7 @@ final class CameraService: NSObject, ObservableObject {
                                                name: AVCaptureSession.interruptionEndedNotification, object: session)
         isConfigured = true
         Log.info("Camera configured with \(device.localizedName)")
+        startLightMonitor()
     }
 
     /// Turns on zero shutter lag, responsive capture and fast capture, each only if this
@@ -224,9 +237,9 @@ final class CameraService: NSObject, ObservableObject {
         }
         report.append("Responsive capture: " + onOff(photoOutput.isResponsiveCaptureSupported, photoOutput.isResponsiveCaptureEnabled))
 
-        // Fast capture needs responsive capture to be on first.
+        // Fast capture needs responsive capture to be on first. Off in low light (see LightPolicy).
         if photoOutput.isResponsiveCaptureEnabled, photoOutput.isFastCapturePrioritizationSupported {
-            photoOutput.isFastCapturePrioritizationEnabled = true
+            photoOutput.isFastCapturePrioritizationEnabled = !lightPolicy.state.dim
         }
         report.append("Fast capture: " + onOff(photoOutput.isFastCapturePrioritizationSupported,
                                                photoOutput.isFastCapturePrioritizationEnabled))
@@ -295,6 +308,7 @@ final class CameraService: NSObject, ObservableObject {
             defer { device.unlockForConfiguration() }
             if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
             if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+            if device.exposureTargetBias != 0 { device.setExposureTargetBias(0, completionHandler: nil) }
             if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
                 device.whiteBalanceMode = .continuousAutoWhiteBalance
             }
@@ -377,38 +391,142 @@ final class CameraService: NSObject, ObservableObject {
 
     // MARK: - Faster shutter on motion (M2)
 
-    /// Caps the auto-exposure shutter speed (e.g. 1/250 s) so moving things stay sharp, or
-    /// removes the cap (nil). Only applied when the camera supports it in its current mode.
+    /// Asks for a shutter-speed cap (e.g. 1/250 s) so moving things stay sharp, or none (nil).
+    /// It is only applied while the light allows it (`LightPolicy`: never in low light).
     func setMaxExposure(_ seconds: Double?) {
         sessionQueue.async {
-            guard seconds != self.maxExposureLevel, let device = self.videoInput?.device else { return }
-            guard device.exposureMode == .continuousAutoExposure || device.exposureMode == .autoExpose else {
-                Log.warn("Shutter cap skipped: exposure mode \(device.exposureMode.rawValue)")
-                return
+            self.wantedCap = seconds
+            self.applyCap()
+        }
+    }
+
+    /// Applies `wantedCap` if the light allows it, else removes any cap. On sessionQueue.
+    private func applyCap() {
+        let effective = lightPolicy.state.capAllowed ? wantedCap : nil
+        guard effective != maxExposureLevel, let device = videoInput?.device else { return }
+        guard device.exposureMode == .continuousAutoExposure || device.exposureMode == .autoExpose else {
+            Log.warn("Shutter cap skipped: exposure mode \(device.exposureMode.rawValue)")
+            return
+        }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if let seconds = effective {
+                let format = device.activeFormat
+                let wanted = CMTime(seconds: seconds, preferredTimescale: 1_000_000)
+                // Must lie within the format's range or AVFoundation throws.
+                guard CMTimeCompare(wanted, format.minExposureDuration) >= 0,
+                      CMTimeCompare(wanted, format.maxExposureDuration) <= 0 else {
+                    Log.warn("Shutter cap 1/\(Int(1 / seconds)) s is outside this camera's range")
+                    return
+                }
+                device.activeMaxExposureDuration = wanted
+                Log.info("Motion: shutter capped at 1/\(Int((1 / seconds).rounded())) s")
+            } else {
+                device.activeMaxExposureDuration = .invalid   // Back to the camera's own choice.
+                Log.info("Motion: shutter cap removed")
             }
+            maxExposureLevel = effective
+            light.setCap(effective)
+        } catch {
+            Log.error("Shutter cap failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Removes a cap from a camera that is being switched away from. On sessionQueue.
+    private func clearCap(on device: AVCaptureDevice) {
+        guard maxExposureLevel != nil else { return }
+        do {
+            try device.lockForConfiguration()
+            device.activeMaxExposureDuration = .invalid
+            device.unlockForConfiguration()
+        } catch {
+            Log.warn("Couldn't clear the shutter cap: \(error.localizedDescription)")
+        }
+        maxExposureLevel = nil
+        light.setCap(nil)
+    }
+
+    // MARK: - Light (low light, cap permission)
+
+    /// Reads the camera's real ISO and shutter time 4 times a second.
+    private func startLightMonitor() {
+        guard lightTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: sessionQueue)
+        timer.schedule(deadline: .now() + 0.5, repeating: 0.25)
+        timer.setEventHandler { [weak self] in self?.checkLight() }
+        timer.resume()
+        lightTimer = timer
+    }
+
+    private func checkLight() {
+        guard session.isRunning, let device = videoInput?.device else { return }
+        let reading = ExposureReading(iso: Double(device.iso),
+                                      duration: CMTimeGetSeconds(device.exposureDuration),
+                                      maxISO: Double(device.activeFormat.maxISO),
+                                      targetOffset: Double(device.exposureTargetOffset),
+                                      bias: Double(device.exposureTargetBias))
+        guard reading.duration.isFinite, reading.duration > 0 else { return }
+        let before = lightPolicy.state
+        let state = lightPolicy.update(reading, time: CACurrentMediaTime())
+        light.set(reading: reading, state: state)
+        if state.dim != before.dim {
+            Log.info(String(format: "Light: %@ (ISO %.0f, 1/%.0f s) — %@", state.dim ? "LOW" : "good",
+                            reading.iso, 1 / reading.duration,
+                            state.dim ? "quality processing, fast capture off" : "fast path back on"))
+            if photoOutput.isResponsiveCaptureEnabled, photoOutput.isFastCapturePrioritizationSupported {
+                session.beginConfiguration()
+                photoOutput.isFastCapturePrioritizationEnabled = !state.dim
+                session.commitConfiguration()
+            }
+            DispatchQueue.main.async { self.lowLight = state.dim }
+        }
+        if state.capAllowed != before.capAllowed {
+            Log.info("Light: motion shutter cap \(state.capAllowed ? "allowed" : "not allowed")")
+            applyCap()
+        }
+    }
+
+    // MARK: - Face exposure
+
+    /// Meters at the face (`devicePoint`, nil = normal metering) and sets the exposure bias
+    /// (EV), each only if the camera supports it.
+    func setFaceExposure(devicePoint: CGPoint?, bias: Double) {
+        sessionQueue.async {
+            guard let device = self.videoInput?.device else { return }
             do {
                 try device.lockForConfiguration()
                 defer { device.unlockForConfiguration() }
-                if let seconds {
-                    let format = device.activeFormat
-                    let wanted = CMTime(seconds: seconds, preferredTimescale: 1_000_000)
-                    // Must lie within the format's range or AVFoundation throws.
-                    guard CMTimeCompare(wanted, format.minExposureDuration) >= 0,
-                          CMTimeCompare(wanted, format.maxExposureDuration) <= 0 else {
-                        Log.warn("Shutter cap 1/\(Int(1 / seconds)) s is outside this camera's range")
-                        return
+                let canMeter = device.isExposurePointOfInterestSupported
+                    && device.isExposureModeSupported(.continuousAutoExposure)
+                if canMeter {
+                    if let point = devicePoint {
+                        let old = device.exposurePointOfInterest
+                        if !self.faceMetering || hypot(old.x - point.x, old.y - point.y) > 0.03 {
+                            device.exposurePointOfInterest = point
+                            device.exposureMode = .continuousAutoExposure
+                            self.faceMetering = true
+                        }
+                    } else if self.faceMetering {
+                        device.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
+                        device.exposureMode = .continuousAutoExposure
+                        self.faceMetering = false
                     }
-                    device.activeMaxExposureDuration = wanted
-                    Log.info("Motion: shutter capped at 1/\(Int((1 / seconds).rounded())) s")
-                } else {
-                    device.activeMaxExposureDuration = .invalid   // Back to the camera's own choice.
-                    Log.info("Motion: shutter cap removed")
                 }
-                self.maxExposureLevel = seconds
+                let target = min(max(Float(bias), device.minExposureTargetBias), device.maxExposureTargetBias)
+                if abs(target - self.appliedBias) >= 0.05 || (target == 0 && self.appliedBias != 0) {
+                    device.setExposureTargetBias(target, completionHandler: nil)
+                    self.appliedBias = target
+                }
             } catch {
-                Log.error("Shutter cap failed: \(error.localizedDescription)")
+                Log.error("Face exposure failed: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// Upright photo point → the camera's own point-of-interest coordinates (main thread).
+    func devicePoint(fromUpright point: CGPoint) -> CGPoint {
+        FrameGeometry(rotationAngle: frameContext.snapshot().angle).sensor(fromUpright: point)
     }
 
     // MARK: - Lens and zoom
@@ -482,6 +600,12 @@ final class CameraService: NSObject, ObservableObject {
                 Log.error("No \(target) camera")
                 return
             }
+            if let old = self.videoInput?.device { self.clearCap(on: old) }   // Don't leave a stale cap behind.
+            self.lightPolicy.reset()
+            self.faceMetering = false
+            self.appliedBias = 0
+            self.light.set(reading: nil, state: LightPolicy.State())
+            DispatchQueue.main.async { self.lowLight = false }
             self.session.beginConfiguration()
             let ok = self.replaceInput(with: device)
             self.maxExposureLevel = nil   // New camera starts without a cap.
@@ -515,6 +639,12 @@ final class CameraService: NSObject, ObservableObject {
                     device.exposurePointOfInterest = devicePoint
                     device.exposureMode = .continuousAutoExposure
                 }
+                // Your tap sets the exposure: face metering's bias is dropped.
+                self.faceMetering = false
+                if self.appliedBias != 0 {
+                    device.setExposureTargetBias(0, completionHandler: nil)
+                    self.appliedBias = 0
+                }
             } catch {
                 Log.error("Focus failed: \(error.localizedDescription)")
             }
@@ -543,9 +673,11 @@ final class CameraService: NSObject, ObservableObject {
                 ? AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
                 : AVCapturePhotoSettings()
             settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
-            // Balanced keeps zero shutter lag and still lets iOS do its normal processing.
+            // Good light: balanced keeps the shot instant with iOS's normal processing.
+            // Low light: quality (more frames fused, slightly slower, far less noise and smear).
             // It must not exceed the output's maximum, or AVFoundation throws.
-            let wanted: AVCapturePhotoOutput.QualityPrioritization = .balanced
+            let dim = self.lightPolicy.state.dim
+            let wanted: AVCapturePhotoOutput.QualityPrioritization = dim ? .quality : .balanced
             settings.photoQualityPrioritization =
                 wanted.rawValue <= self.photoOutput.maxPhotoQualityPrioritization.rawValue
                 ? wanted : self.photoOutput.maxPhotoQualityPrioritization
@@ -562,6 +694,16 @@ final class CameraService: NSObject, ObservableObject {
             timing.fastCapture = self.photoOutput.isFastCapturePrioritizationEnabled
             timing.lens = device.map { Self.lensName(for: $0.activePrimaryConstituent ?? $0) } ?? "?"
             timing.zoom = device.map { Double(self.displayZoom(of: $0)) } ?? 1
+            if let device {
+                timing.exposure = ExposureNote(
+                    camera: device.position == .front ? "front" : "back",
+                    iso: Double(device.iso), duration: CMTimeGetSeconds(device.exposureDuration),
+                    bias: Double(device.exposureTargetBias),
+                    quality: Self.qualityName(settings.photoQualityPrioritization),
+                    fastCapture: self.photoOutput.isFastCapturePrioritizationEnabled,
+                    lowLight: dim, cap: self.maxExposureLevel,
+                    faceLuma: self.light.faceLuma, faceMetering: self.faceMetering).text
+            }
 
             let id = settings.uniqueID
             let processor = PhotoCaptureProcessor(
@@ -575,6 +717,15 @@ final class CameraService: NSObject, ObservableObject {
             )
             self.inFlightCaptures[id] = processor
             self.photoOutput.capturePhoto(with: settings, delegate: processor)
+        }
+    }
+
+    private static func qualityName(_ q: AVCapturePhotoOutput.QualityPrioritization) -> String {
+        switch q {
+        case .speed: return "speed"
+        case .balanced: return "balanced"
+        case .quality: return "quality"
+        @unknown default: return "?"
         }
     }
 
@@ -696,6 +847,27 @@ struct FrameInfo {
     var isFrontCamera: Bool
     /// When the frame was captured, on the `CACurrentMediaTime()` clock (same as shutter taps).
     var time: Double
+}
+
+/// Thread-safe latest light reading (written on the session queue) and the subject's face
+/// brightness (written on the main thread), for logs and hands-free.
+final class LightBox {
+    private let lock = NSLock()
+    private var _reading: ExposureReading?
+    private var _state = LightPolicy.State()
+    private var _cap: Double?
+    private var _faceLuma: Double?
+
+    func set(reading: ExposureReading?, state: LightPolicy.State) {
+        lock.lock(); _reading = reading; _state = state; lock.unlock()
+    }
+    func setCap(_ cap: Double?) { lock.lock(); _cap = cap; lock.unlock() }
+    func setFaceLuma(_ luma: Double?) { lock.lock(); _faceLuma = luma; lock.unlock() }
+
+    var reading: ExposureReading? { lock.lock(); defer { lock.unlock() }; return _reading }
+    var state: LightPolicy.State { lock.lock(); defer { lock.unlock() }; return _state }
+    var cap: Double? { lock.lock(); defer { lock.unlock() }; return _cap }
+    var faceLuma: Double? { lock.lock(); defer { lock.unlock() }; return _faceLuma }
 }
 
 /// Thread-safe holder for "how is the phone held" and "which camera", written on the main

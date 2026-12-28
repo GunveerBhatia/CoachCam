@@ -14,8 +14,9 @@ import CoreGraphics
 ///
 /// The score fills a meter instead of needing every frame to pass: at ≥0.7 it fills in 0.6 s,
 /// between 0.5 and 0.7 it drains slowly (1.2 s), below 0.5 faster (0.6 s). Full = take the photo.
-/// Only two hard stops empty it: the phone moving fast (>0.5 rad/s) and heavy blur (sharpness
-/// below 0.35 of its best on two frames in a row).
+/// Hard stops empty it: the phone moving fast (>0.5 rad/s), heavy blur (sharpness below 0.35
+/// of its best on two frames in a row), a face too dark to shoot, and phone movement that
+/// would smear during this light's (slow) shutter time.
 ///
 /// Repeats: after a photo, the same scene (centre moved <0.08, size within 20%,
 /// fingerprint within 10 bits) may be taken again after 4 s, once more 15 s later, then not
@@ -35,6 +36,10 @@ struct CaptureDecider {
         var fillTime = 0.6, slowDrainTime = 1.2, fastDrainTime = 0.6
         var headCutFactor = 0.5, eyesClosedFactor = 0.5, ignoreEyesAfter = 2.0
         var pauseAfterCapture = 1.0
+        /// Hard stop: phone turning × shutter time above this (radians of smear during the
+        /// exposure, ≈ 7 pixels on the main camera) — in low light a slow shutter blurs even
+        /// small movements.
+        var maxSmear = 0.004
         var sameCenter: CGFloat = 0.08, sameSize: CGFloat = 0.2, sameFingerprint = 10
         /// Waits before repeating an unchanged scene: 1st repeat, 2nd repeat. Then never.
         var repeatWaits = [4.0, 15.0]
@@ -54,6 +59,12 @@ struct CaptureDecider {
         var fingerprint: UInt64 = 0
         /// Hands-free off, app not active, phone too hot…
         var paused = false
+        /// The subject's face is too dark to be worth a photo ("Find more light").
+        var faceTooDark = false
+        /// The camera's current shutter time (seconds); 0 = unknown.
+        var exposureDuration: Double = 0
+        /// Face exposure is still adjusting: hold (don't fill, don't empty).
+        var exposureSettling = false
     }
 
     struct Terms: Equatable {
@@ -74,6 +85,9 @@ struct CaptureDecider {
         case justTook = "just took one"
         case sameScene = "same as last photo"
         case phoneFast = "phone moving fast"
+        case tooDark = "face too dark"
+        case wouldSmear = "phone moving for this light"
+        case settling = "exposure settling"
         case blurry = "blurry"
         case filling = "filling"
     }
@@ -169,6 +183,14 @@ struct CaptureDecider {
 
         // Hard stops.
         blurFrames = terms.sharpRatio < config.sharpStop ? blurFrames + 1 : 0
+        if input.faceTooDark {
+            meter = 0
+            return Result(decision: .wait(.tooDark), meter: 0, terms: terms, waiting: waiting)
+        }
+        if input.rotationRate * input.exposureDuration > config.maxSmear {
+            meter = 0
+            return Result(decision: .wait(.wouldSmear), meter: 0, terms: terms, waiting: waiting)
+        }
         if input.rotationRate > config.phoneStop {
             meter = 0
             return Result(decision: .wait(.phoneFast), meter: 0, terms: terms, waiting: waiting)
@@ -176,6 +198,9 @@ struct CaptureDecider {
         if blurFrames >= 2 {
             meter = 0
             return Result(decision: .wait(.blurry), meter: 0, terms: terms, waiting: waiting)
+        }
+        if input.exposureSettling {
+            return Result(decision: .wait(.settling), meter: meter, terms: terms, waiting: waiting)
         }
 
         var final = terms
@@ -252,7 +277,8 @@ struct CaptureDecider {
 extension CaptureDecider.Inputs {
     /// The decider's inputs for a shot (the same wiring the camera uses and the tests replay).
     static func make(shot: Shot?, time: Double, rotationRate: Double, sharpness: Double,
-                     fingerprint: UInt64, paused: Bool) -> CaptureDecider.Inputs {
+                     fingerprint: UInt64, paused: Bool, faceTooDark: Bool = false,
+                     exposureDuration: Double = 0, exposureSettling: Bool = false) -> CaptureDecider.Inputs {
         var input = CaptureDecider.Inputs(time: time, shotID: shot?.id)
         if let shot {
             input.subjectID = shot.main.id
@@ -268,6 +294,9 @@ extension CaptureDecider.Inputs {
         input.sharpness = sharpness
         input.fingerprint = fingerprint
         input.paused = paused
+        input.faceTooDark = faceTooDark
+        input.exposureDuration = exposureDuration
+        input.exposureSettling = exposureSettling
         return input
     }
 }

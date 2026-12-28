@@ -1,8 +1,9 @@
 import Foundation
 
 /// When things move, ask the camera for faster shutter speeds (less blur, a bit more noise).
-/// Uses hysteresis so it doesn't flip back and forth, and never in dim light, where a
-/// faster shutter would only make the photo dark and noisy.
+/// Uses hysteresis so it doesn't flip back and forth. Whether the cap may be used at all is
+/// decided by `LightPolicy` from the camera's real ISO and shutter time (never in low light);
+/// picture brightness was a bad guide (a lamp in a dark room made it look bright, build 30).
 /// Pure logic, covered by unit tests.
 struct MotionShutterPolicy {
     enum Level: String, Equatable {
@@ -21,7 +22,6 @@ struct MotionShutterPolicy {
     struct Config {
         var fastOn = 0.25, fastOff = 0.15
         var fasterOn = 0.6, fasterOff = 0.4
-        var minBrightness = 0.18
     }
 
     var config = Config()
@@ -32,11 +32,7 @@ struct MotionShutterPolicy {
     }
 
     /// `motion`: combined phone + subject motion (roughly 0 = still, 1 = fast).
-    mutating func update(motion: Double, brightness: Double) -> Level {
-        guard brightness >= config.minBrightness else {
-            level = .normal
-            return level
-        }
+    mutating func update(motion: Double) -> Level {
         switch level {
         case .normal:
             if motion >= config.fasterOn { level = .faster } else if motion >= config.fastOn { level = .fast }

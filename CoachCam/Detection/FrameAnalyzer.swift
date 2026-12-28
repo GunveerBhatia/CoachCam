@@ -143,6 +143,13 @@ final class FrameAnalyzer {
             }
             candidates.append(Candidate(kind: .person, box: box, confidence: Double(human.confidence), eyesOpen: eyes))
         }
+        // How bright each face is, for face exposure (preview luma of the inner face).
+        if let luma {
+            observation.faces = faces.map { face in
+                let box = FrameGeometry.upright(fromVision: face.boundingBox)
+                return FaceSample(box: box, luma: luma.mean(inSensorRect: sensorRect(Self.innerFace(box), geometry)))
+            }
+        }
         // A face with no body found (close-ups): the person is roughly the face, widened.
         for (i, face) in faces.enumerated() where !usedFaces.contains(i) {
             let f = FrameGeometry.upright(fromVision: face.boundingBox)
@@ -205,6 +212,11 @@ final class FrameAnalyzer {
         return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
 
+    /// The middle of a face box (cheeks, nose, eyes): no hair, no background.
+    static func innerFace(_ box: CGRect) -> CGRect {
+        box.insetBy(dx: box.width * 0.2, dy: box.height * 0.2)
+    }
+
     private static func eyesOpen(_ face: VNFaceObservation, imageSize: CGSize) -> Bool? {
         guard let landmarks = face.landmarks,
               let left = landmarks.leftEye, let right = landmarks.rightEye else { return nil }
@@ -261,6 +273,38 @@ struct LumaPlane {
             }
         }
         return out
+    }
+
+    /// Average brightness (0–1) inside `rect` (sensor coordinates, 0–1).
+    func mean(inSensorRect rect: CGRect) -> Double {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0) else { return 0 }
+        return Self.mean(pixels: base.assumingMemoryBound(to: UInt8.self),
+                         width: CVPixelBufferGetWidthOfPlane(buffer, 0),
+                         height: CVPixelBufferGetHeightOfPlane(buffer, 0),
+                         rowBytes: CVPixelBufferGetBytesPerRowOfPlane(buffer, 0), rect: rect)
+    }
+
+    /// Average of up to 32×32 samples spread over `rect` (0–1) of an 8-bit plane. Pure; tested.
+    static func mean(pixels: UnsafePointer<UInt8>, width: Int, height: Int, rowBytes: Int, rect: CGRect) -> Double {
+        let r = rect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !r.isNull, r.width > 0, r.height > 0, width > 0, height > 0 else { return 0 }
+        let x0 = Int(r.minX * CGFloat(width)), x1 = max(x0 + 1, min(width, Int(r.maxX * CGFloat(width))))
+        let y0 = Int(r.minY * CGFloat(height)), y1 = max(y0 + 1, min(height, Int(r.maxY * CGFloat(height))))
+        let stepX = max(1, (x1 - x0) / 32), stepY = max(1, (y1 - y0) / 32)
+        var sum = 0, count = 0
+        var y = y0
+        while y < y1 {
+            var x = x0
+            while x < x1 {
+                sum += Int(pixels[y * rowBytes + x])
+                count += 1
+                x += stepX
+            }
+            y += stepY
+        }
+        return count == 0 ? 0 : Double(sum) / Double(count) / 255
     }
 
     /// Sharpness of a contiguous patch (up to 256×256 pixels, full resolution) at the centre

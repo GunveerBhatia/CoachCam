@@ -124,6 +124,8 @@ struct ShootScreen: View {
         framesByTap[tapTime] = .some(frame)
         camera.capturePhoto(tapTime: tapTime)
         watchForPhoto(tapTime: tapTime, kind: "shutter")
+        // Low light: the photo gathers light a little longer; say so (after the shot started).
+        if camera.lowLight { toast = "Hold still…" }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if smartOn { smart.recordCapture(time: tapTime, manual: true) }
     }
@@ -151,6 +153,9 @@ struct ShootScreen: View {
                                           CACurrentMediaTime() - photo.timing.tap,
                                           frame.map { String(format: "framed %.0f%%×%.0f%% of the photo", $0.width * 100, $0.height * 100) } ?? "full photo",
                                           kept.map { "kept safely (\($0.url.lastPathComponent))" } ?? "NOT written to storage — held in memory, Retry banner shown"))
+                ShotLog.shared.add("  exposure at press: \(photo.timing.exposure.isEmpty ? "?" : photo.timing.exposure)")
+                ShotLog.shared.add("  photo's own EXIF: \(ExposureNote.exifSummary(data))")
+                if toast == "Hold still…" { toast = nil }
                 lastImage = await preview.value
                 lastPhotoID = kept?.id
                 if store.access == .notAsked {
@@ -214,7 +219,10 @@ struct ShootScreen: View {
 
     private var topBar: some View {
         HStack {
-            Button { camera.flipCamera() } label: {
+            Button {
+                camera.flipCamera()
+                smart.cameraChanged()
+            } label: {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.title3.weight(.semibold))
                     .frame(width: 44, height: 44)
@@ -358,6 +366,7 @@ struct ShootScreen: View {
                 return
             }
             camera.focus(atLayerPoint: value.location)
+            if smartOn { smart.userSetExposure() }   // Your exposure wins over face metering.
             focusPoint = value.location
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 if focusPoint == value.location { focusPoint = nil }

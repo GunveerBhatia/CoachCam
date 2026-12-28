@@ -58,6 +58,10 @@ final class SmartCamera: ObservableObject {
     private var planner = ShotPlanner()
     private var decider = CaptureDecider()
     private var shutterPolicy = MotionShutterPolicy()
+    private var faceExposure = FaceExposurePolicy()
+    private var lastFaceOutput: FaceExposurePolicy.Output?
+    /// Picture fingerprint when you tapped to set exposure (a big scene change hands it back).
+    private var tapFingerprint: UInt64?
     private var running = false
     private var lastSubjects: [StableSubject] = []
     private var lastFingerprint: UInt64 = 0
@@ -102,6 +106,7 @@ final class SmartCamera: ObservableObject {
         running = false
         camera?.frameHandler = nil
         camera?.setMaxExposure(nil)
+        releaseFaceExposure(reason: nil)
         analyzer.setRate(0)
         motion.stop()
         resetDecisions()
@@ -138,6 +143,29 @@ final class SmartCamera: ObservableObject {
         return false
     }
 
+    /// You tapped empty space: the camera focuses and exposes there, and your exposure wins
+    /// over face metering until you flip the camera, leave the app, or the scene changes.
+    func userSetExposure() {
+        faceExposure.userTapped()
+        tapFingerprint = lastFingerprint
+        lastFaceOutput = nil
+        shotLog.add("You set the exposure by tapping: face metering off until the scene changes")
+    }
+
+    /// Camera flipped or app left: face metering starts fresh.
+    func cameraChanged() {
+        releaseFaceExposure(reason: "camera changed")
+    }
+
+    private func releaseFaceExposure(reason: String?) {
+        let wasOwned = faceExposure.userOwnsExposure
+        faceExposure.release()
+        tapFingerprint = nil
+        lastFaceOutput = nil
+        camera?.setFaceExposure(devicePoint: nil, bias: 0)
+        if let reason, wasOwned { shotLog.add("Face metering back on (\(reason))") }
+    }
+
     /// Every photo counts for the repeat rule, so hands-free doesn't copy what you just took.
     func recordCapture(time: Double, manual: Bool) {
         let shot = current
@@ -168,14 +196,28 @@ final class SmartCamera: ObservableObject {
         let subjectSpeed = stable.map(\.speed).max() ?? 0
         let motionLevel = max(snapshot.rotationRate, subjectSpeed * 0.5, observation.frameChange * 4)
         let before = shutterPolicy.level
-        let level = shutterPolicy.update(motion: motionLevel, brightness: observation.brightness)
-        if level != before { camera?.setMaxExposure(level.maxExposure) }
+        let level = shutterPolicy.update(motion: motionLevel)
+        if level != before { camera?.setMaxExposure(level.maxExposure) }   // Applied only in good light.
+
+        // Face exposure: meter for the subject's face and brighten it within limits.
+        let light = camera?.light.state ?? LightPolicy.State()
+        let reading = camera?.light.reading
+        if let tap = tapFingerprint, ImageMetrics.distance(tap, observation.fingerprint) > 20 {
+            releaseFaceExposure(reason: "scene changed")
+        }
+        let face = Self.subjectFace(shot, faces: observation.faces)
+        camera?.light.setFaceLuma(face?.luma)
+        let faceOut = faceExposure.update(faceLuma: face?.luma, faceCenter: face.map { CGPoint(x: $0.box.midX, y: $0.box.midY) },
+                                          time: observation.time, dim: light.dim)
+        applyFaceExposure(faceOut)
 
         // Hands-free.
         let input = CaptureDecider.Inputs.make(
             shot: shot, time: observation.time, rotationRate: snapshot.rotationRate,
             sharpness: observation.subjectSharpness, fingerprint: observation.fingerprint,
-            paused: !handsFree || tooHot || pausedBecause != nil)
+            paused: !handsFree || tooHot || pausedBecause != nil,
+            faceTooDark: faceOut.faceTooDark, exposureDuration: reading?.duration ?? 0,
+            exposureSettling: faceOut.settling)
         let result = decider.evaluate(input)
         lastResult = result
         if abs(result.meter - meter) > 0.01 || (result.meter == 0 && meter != 0) { meter = result.meter }
@@ -193,7 +235,7 @@ final class SmartCamera: ObservableObject {
             justCaptured = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.justCaptured = false }
         case .wait(let reason):
-            updateHint(reason: reason, result: result, shot: shot)
+            updateHint(reason: reason, result: result, shot: shot, faceTooDark: faceOut.faceTooDark)
             logWaiting(reason: reason, result: result, observation: observation)
         }
         updateDebug(observation: observation, snapshot: snapshot, level: level)
@@ -212,11 +254,15 @@ final class SmartCamera: ObservableObject {
         }
     }
 
-    private func updateHint(reason: CaptureDecider.Reason, result: CaptureDecider.Result, shot: Shot?) {
+    private func updateHint(reason: CaptureDecider.Reason, result: CaptureDecider.Result, shot: Shot?,
+                            faceTooDark: Bool) {
         var text: String?
-        if handsFree, let shot, result.waiting > 2 {
+        if faceTooDark {
+            // The one light hint, hands-free or not (the shutter still works).
+            text = "Find more light"
+        } else if handsFree, let shot, result.waiting > 2 {
             switch reason {
-            case .phoneFast, .blurry: text = "Hold still"
+            case .phoneFast, .blurry, .wouldSmear: text = "Hold still"
             case .filling:
                 if result.terms.framing < 1 { text = "Step back" }
                 else if shot.tooSmall { text = "Move closer" }
@@ -289,9 +335,61 @@ final class SmartCamera: ObservableObject {
                t.score, t.phone, t.sharp, t.sharpRatio * 100, t.still, t.framing, t.eyes)
     }
 
+    /// The face that belongs to the current shot's person (largest one inside a person box).
+    nonisolated static func subjectFace(_ shot: Shot?, faces: [FaceSample]) -> FaceSample? {
+        guard let shot, !shot.isScene else { return nil }
+        let people = shot.subjects.filter { $0.kind == .person }.map { $0.box.insetBy(dx: -0.03, dy: -0.03) }
+        guard !people.isEmpty else { return nil }
+        return faces
+            .filter { face in people.contains { $0.contains(CGPoint(x: face.box.midX, y: face.box.midY)) } }
+            .max { $0.box.area < $1.box.area }
+    }
+
+    /// Sends face metering to the camera only when it really changed, and logs it.
+    private func applyFaceExposure(_ out: FaceExposurePolicy.Output) {
+        let last = lastFaceOutput
+        let pointMoved: Bool = {
+            switch (last?.meterPoint, out.meterPoint) {
+            case (nil, nil): return false
+            case let (a?, b?): return hypot(a.x - b.x, a.y - b.y) > 0.03
+            default: return true
+            }
+        }()
+        let biasChanged = abs((last?.bias ?? 0) - out.bias) >= 0.05 || (last == nil && out.bias != 0)
+        guard pointMoved || biasChanged || last == nil else {
+            if out.faceTooDark != last?.faceTooDark { lastFaceOutput = out; logFaceDark(out) }
+            return
+        }
+        if (last?.meterPoint == nil) != (out.meterPoint == nil) {
+            shotLog.add(out.meterPoint == nil ? "Face gone: normal metering" : "Metering for the face")
+        }
+        if let camera {
+            camera.setFaceExposure(devicePoint: out.meterPoint.map { camera.devicePoint(fromUpright: $0) }, bias: out.bias)
+        }
+        if out.faceTooDark != last?.faceTooDark { logFaceDark(out) }
+        lastFaceOutput = out
+    }
+
+    private func logFaceDark(_ out: FaceExposurePolicy.Output) {
+        if out.faceTooDark {
+            shotLog.add(String(format: "Face too dark even at %+.1f EV: hands-free waits (\"Find more light\")", out.bias))
+        } else if lastFaceOutput?.faceTooDark == true {
+            shotLog.add("Face bright enough again")
+        }
+    }
+
     private func scoreText() -> String {
         guard let r = lastResult, current != nil else { return "" }
         return " · " + terms(r.terms)
+    }
+
+    private func lightLine() -> String {
+        guard let camera, let r = camera.light.reading else { return "Light: no reading yet" }
+        let state = camera.light.state
+        return String(format: "Light %@ · ISO %.0f · 1/%.0f s · need %.1f · cap %@ · bias %+.1f · face %@",
+                      state.dim ? "LOW" : "good", r.iso, 1 / max(r.duration, 0.0001), r.lightNeed,
+                      state.capAllowed ? "allowed" : "not allowed", faceExposure.bias,
+                      camera.light.faceLuma.map { String(format: "%.2f", $0) } ?? "-")
     }
 
     private func updateDebug(observation: FrameObservation, snapshot: MotionService.Snapshot, level: MotionShutterPolicy.Level) {
@@ -308,6 +406,7 @@ final class SmartCamera: ObservableObject {
                    observation.candidates.count, observation.landscapeScore),
             String(format: "Turning %.2f rad/s · brightness %.2f · change %.2f/s · shutter %@", snapshot.rotationRate,
                    observation.brightness, observation.frameChange, level.rawValue),
+            lightLine(),
             "Hands-free photos this session: \(autoCaptures)"
         ]
     }

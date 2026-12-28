@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 /// How long each step of one photo took. All times are `CACurrentMediaTime()` seconds,
 /// measured from the moment your finger touched the shutter (`tap`).
@@ -25,6 +26,8 @@ struct ShotTiming: Equatable {
     var fastCapture = false
     var lens = "?"
     var zoom = 1.0
+    /// Camera, ISO, shutter, bias, quality mode, cap, face brightness at the press.
+    var exposure = ""
 
     init(number: Int, tap: Double) {
         self.number = number
@@ -73,5 +76,51 @@ enum TimingStats {
         let sorted = values.sorted()
         let mid = sorted.count / 2
         return sorted.count % 2 == 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
+    }
+}
+
+/// One line describing how a photo was exposed (for the shot log).
+struct ExposureNote: Equatable {
+    var camera: String
+    var iso: Double
+    var duration: Double
+    var bias: Double
+    var quality: String
+    var fastCapture: Bool
+    var lowLight: Bool
+    var cap: Double?
+    var faceLuma: Double?
+    var faceMetering: Bool
+
+    /// ISO, shutter time and exposure bias as written in a photo's own EXIF (proves the EXIF
+    /// is there, and shows what the camera really used).
+    static func exifSummary(_ data: Data) -> String {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] else { return "no EXIF" }
+        let iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first?.intValue
+        let time = (exif[kCGImagePropertyExifExposureTime] as? NSNumber)?.doubleValue
+        let bias = (exif[kCGImagePropertyExifExposureBiasValue] as? NSNumber)?.doubleValue
+        let lens = exif[kCGImagePropertyExifLensModel] as? String
+        var parts: [String] = []
+        parts.append(iso.map { "ISO \($0)" } ?? "ISO ?")
+        if let time, time > 0 {
+            parts.append(time >= 0.5 ? String(format: "%.1f s", time) : "1/\(Int((1 / time).rounded())) s")
+        } else {
+            parts.append("shutter ?")
+        }
+        parts.append(bias.map { String(format: "bias %+.1f EV", $0) } ?? "bias ?")
+        if let lens { parts.append(lens) }
+        return parts.joined(separator: " · ")
+    }
+
+    var text: String {
+        let shutter = duration > 0 && duration.isFinite
+            ? (duration >= 0.5 ? String(format: "%.1f s", duration) : "1/\(Int((1 / duration).rounded())) s") : "?"
+        let capText = cap.map { "cap 1/\(Int((1 / $0).rounded())) s" } ?? "cap off"
+        let face = faceLuma.map { String(format: "face brightness %.2f%@", $0, faceMetering ? " (metered on face)" : "") } ?? "no face"
+        return String(format: "%@ camera · ISO %.0f · %@ · bias %+.1f EV · quality %@ · fast capture %@ · %@ · light %@ · %@",
+                      camera, iso, shutter, bias, quality, fastCapture ? "on" : "off", capText,
+                      lowLight ? "LOW" : "good", face)
     }
 }
