@@ -223,8 +223,9 @@ final class SmartCamera: ObservableObject {
     func shutterFrame() -> (frame: CGRect?, note: String?) {
         guard mode == .guide, let g = guide else { return (nil, nil) }
         if g.isScene { return (nil, nil) }
-        if GuidePlanner.whole(g.frame) {
-            return (g.frame.intersection(CGRect(x: 0, y: 0, width: 1, height: 1)), nil)
+        if GuidePlanner.whole(g.frame) || GuidePlanner.nearlyWhole(g.frame) {
+            // A hair over the edge (hand shake): slide it back in, same framing.
+            return (GuidePlanner.inside(g.frame), nil)
         }
         return (nil, "Got the whole view. Part was off screen.")
     }

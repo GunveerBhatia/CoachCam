@@ -482,6 +482,21 @@ final class GuidePlannerTests: XCTestCase {
         XCTAssertEqual(off.cue, .right)
     }
 
+    /// Hand shake at long zoom pushes the locked frame a hair over the edge: still locked, and
+    /// the photo is that framing slid back inside, not the whole view.
+    func testShakeOverTheEdgeKeepsTheLockAndTheFraming() {
+        var p = GuidePlanner()
+        XCTAssertTrue(p.update(.init(time: 0, frame: CGRect(x: 0.03, y: 0.08, width: 0.94, height: 0.84), zoom: 5,
+                                     floorZoom: 1, maxZoom: 6)).locked)
+        let shaken = CGRect(x: 0.08, y: 0.08, width: 0.94, height: 0.84)   // 0.02 over the right edge.
+        XCTAssertTrue(p.update(.init(time: 0.03, frame: shaken, zoom: 5, floorZoom: 1, maxZoom: 6)).locked)
+        XCTAssertTrue(GuidePlanner.nearlyWhole(shaken))
+        let photo = GuidePlanner.inside(shaken)
+        XCTAssertEqual(photo.maxX, 1, accuracy: 1e-9)
+        XCTAssertEqual(photo.width, shaken.width, accuracy: 1e-9, "same framing, not the whole view")
+        XCTAssertFalse(GuidePlanner.nearlyWhole(CGRect(x: 0.3, y: 0.1, width: 0.94, height: 0.8)), "far over: whole view")
+    }
+
     func testWholeTargetInView() {
         XCTAssertTrue(GuidePlanner.whole(CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5)))
         XCTAssertFalse(GuidePlanner.whole(CGRect(x: 0.7, y: 0.1, width: 0.5, height: 0.5)))

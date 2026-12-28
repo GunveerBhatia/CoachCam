@@ -244,7 +244,8 @@ struct ShotPlanner {
                 picked.insert(sceneShot, at: 0)
             } else if picked.count < config.maxShots {
                 picked.append(sceneShot)
-            } else {
+            } else if picked[config.maxShots - 1].quality < config.strongQuality {
+                // The scene only replaces a weak third option, never a strong subject.
                 picked[config.maxShots - 1] = sceneShot
             }
         }

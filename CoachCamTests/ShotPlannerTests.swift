@@ -23,6 +23,12 @@ final class ShotPlannerTests: XCTestCase {
         XCTAssertTrue(shots[0].subjects.contains { $0.kind == .person }, "the first option includes the person")
     }
 
+    /// Outdoors (the scene detector on), the scene must not push out "sign only".
+    func testPersonBySignOutdoorsKeepsSignOnly() {
+        let shots = ShotPlanner().rawShots([person, sign, .scene(confidence: 0.9)])
+        XCTAssertEqual(shots.map(\.id), ["1+2", "1", "2"])
+    }
+
     func testThreeOptionsAreThreeDifferentPhotos() {
         let all = [person, sign]
         let planner = ShotPlanner()

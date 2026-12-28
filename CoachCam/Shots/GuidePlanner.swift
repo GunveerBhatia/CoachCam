@@ -41,7 +41,8 @@ struct GuidePlanner {
     }
 
     struct Config {
-        var fill: CGFloat = 0.92
+        /// 0.86 leaves room at the edges for hand shake at long zoom.
+        var fill: CGFloat = 0.86
         /// The frame must be at least this full to lock (unless the zoom is at its limit).
         var lockFill: CGFloat = 0.7
         var margin: CGFloat = 0.04
@@ -142,7 +143,7 @@ struct GuidePlanner {
         let stillClose = abs(dx) <= config.unlockOffset && abs(dy) <= config.unlockOffset
         let wasLocked = locked
         if locked {
-            if input.lost || !stillClose || !whole { locked = false }
+            if input.lost || !stillClose || !Self.nearlyWhole(f) { locked = false }
         } else if input.tracking, centred, fullEnough, whole {
             locked = true
         }
@@ -183,6 +184,21 @@ struct GuidePlanner {
     /// The whole frame is inside the view (a hair of tolerance).
     static func whole(_ f: CGRect) -> Bool {
         f.minX >= -0.005 && f.minY >= -0.005 && f.maxX <= 1.005 && f.maxY <= 1.005
+    }
+
+    /// Overhangs the view by at most `slack` of its own size on any side (hand shake while
+    /// locked; the photo slides it back inside, see `inside`).
+    static func nearlyWhole(_ f: CGRect, slack: CGFloat = 0.08) -> Bool {
+        let sx = f.width * slack, sy = f.height * slack
+        return f.minX >= -sx && f.minY >= -sy && f.maxX <= 1 + sx && f.maxY <= 1 + sy
+    }
+
+    /// The frame slid back inside the view (same size, if it fits). Used for the photo when
+    /// the frame only just overhangs: you get the framing you lined up, a hair shifted.
+    static func inside(_ f: CGRect) -> CGRect {
+        let w = min(f.width, 1), h = min(f.height, 1)
+        let x = min(max(f.minX, 0), 1 - w), y = min(max(f.minY, 0), 1 - h)
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 
     /// How much more zoom keeps the frame `margin` inside every edge (below 1 = zoom out).
