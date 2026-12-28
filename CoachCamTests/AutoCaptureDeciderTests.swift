@@ -33,7 +33,7 @@ final class AutoCaptureDeciderTests: XCTestCase {
         var d = AutoCaptureDecider()
         let other = subject(2, .person, x: 0.6, y: 0.2, w: 0.2, h: 0.4)
         XCTAssertTrue(run(&d, from: 0, for: 5) { self.inputs($0, state: .unclear([self.person, other])) }.isEmpty)
-        XCTAssertEqual(d.evaluate(inputs(6, state: .none)), .wait(.noClearSubject))
+        XCTAssertEqual(d.evaluate(inputs(6, state: AutoSubjectState.none)), .wait(.noClearSubject))
     }
 
     func testWaitsBetweenCaptures() {
