@@ -26,32 +26,41 @@ permissions:
   contents: write   # Needed to create releases.
 
 jobs:
-  # One-time safety net: keeps the last pre-v2 build (#18, commit 0bd4895) as the
-  # "old-coachcam" release so you can always go back. Does nothing once it exists.
-  keep-old-build:
+  # Rollback copies, each created once and never changed afterwards:
+  #   old-coachcam = last pre-v2 build (#18, commit 0bd4895)
+  #   m1-untested  = M1 as built in build 20 (commit d2fe36e), before any M2 code
+  keep-rollback-builds:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      OLD_SHA: 0bd4895c7c4bc9ea54419d3472d6652937cfb7ea
     steps:
-      - name: Create "old-coachcam" release if missing
+      - name: Create rollback releases if missing
         run: |
           set -euo pipefail
-          if gh release view old-coachcam -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "old-coachcam already exists"; exit 0
-          fi
-          target=$(gh release view latest -R "$GITHUB_REPOSITORY" --json targetCommitish -q .targetCommitish || echo "")
-          if [ "$target" != "$OLD_SHA" ]; then
-            echo "::error::'latest' no longer points at $OLD_SHA (it's '$target'); can't copy the old IPA."
-            exit 1
-          fi
-          gh release download latest -R "$GITHUB_REPOSITORY" -p CoachCam.ipa -D old
-          ls -l old/CoachCam.ipa
-          gh release create old-coachcam old/CoachCam.ipa -R "$GITHUB_REPOSITORY" \
-            --target "$OLD_SHA" \
-            --title "Old Coach Cam (build #18, before the v2 rewrite)" \
-            --notes "The last build before the v2 rewrite (commit 0bd4895). Install CoachCam.ipa with iloader → Import IPA to go back." \
-            --latest=false
+          # copy <new tag> <source release> <expected commit> <title> <notes>
+          copy() {
+            local tag="$1" from="$2" sha="$3" title="$4" notes="$5"
+            if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "$tag already exists"; return 0
+            fi
+            local target
+            target=$(gh release view "$from" -R "$GITHUB_REPOSITORY" --json targetCommitish -q .targetCommitish || echo "")
+            if [ "$target" != "$sha" ]; then
+              echo "::error::Release '$from' points at '$target', expected $sha; can't copy it to $tag."
+              return 1
+            fi
+            rm -rf "dl-$tag"
+            gh release download "$from" -R "$GITHUB_REPOSITORY" -p CoachCam.ipa -D "dl-$tag"
+            ls -l "dl-$tag/CoachCam.ipa"
+            gh release create "$tag" "dl-$tag/CoachCam.ipa" -R "$GITHUB_REPOSITORY" \
+              --target "$sha" --title "$title" --notes "$notes" --prerelease --latest=false
+          }
+          copy old-coachcam latest 0bd4895c7c4bc9ea54419d3472d6652937cfb7ea \
+            "Old Coach Cam (build #18, before the v2 rewrite)" \
+            "The last build before the v2 rewrite (commit 0bd4895). Install CoachCam.ipa with iloader → Import IPA to go back."
+          copy m1-untested build-20 d2fe36e4b14a9f4bc4d6c704adcbb9afb8dbc0f2 \
+            "M1 (build 20, untested on phone)" \
+            "M1 exactly as built in build 20 (commit d2fe36e), before any M2 code. Install CoachCam.ipa with iloader → Import IPA to go back."
 
   build:
     runs-on: macos-latest
