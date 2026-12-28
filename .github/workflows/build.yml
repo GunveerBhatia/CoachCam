@@ -133,9 +133,19 @@ jobs:
           if [ -z "$UDID" ]; then echo "::error::No iPhone simulator available"; exit 1; fi
           echo "Testing on simulator $UDID"
           # The framed-save integration test reads back what it saved to the real Photos
-          # library, so the test host gets Photos access before it launches.
+          # library: build, install the test host, grant it Photos access, then run the tests.
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
+          xcodebuild \
+            -project CoachCam.xcodeproj \
+            -scheme CoachCam \
+            -destination "id=$UDID" \
+            -derivedDataPath build-tests \
+            CODE_SIGNING_ALLOWED=NO \
+            build-for-testing 2>&1 | tail -5
+          APP=$(find build-tests/Build/Products -maxdepth 2 -name CoachCam.app -path "*iphonesimulator*" | head -1)
+          echo "Installing $APP"
+          xcrun simctl install "$UDID" "$APP"
           xcrun simctl privacy "$UDID" grant photos com.gunveer.coachcam
           xcrun simctl privacy "$UDID" grant photos-add com.gunveer.coachcam || true
           xcodebuild \
@@ -144,7 +154,7 @@ jobs:
             -destination "id=$UDID" \
             -derivedDataPath build-tests \
             CODE_SIGNING_ALLOWED=NO \
-            test 2>&1 | tee test.log | grep -E "Test Case .*(passed|failed)|Executed [0-9]+ test|error:"
+            test-without-building 2>&1 | tee test.log | grep -E "Test Case .*(passed|failed)|Executed [0-9]+ test|error:"
           # grep fails the step if no test results were printed at all.
 
       - name: Package .ipa

@@ -4,7 +4,7 @@ import XCTest
 final class ShotPlannerTests: XCTestCase {
     // Full-body person on the left, a sign to the right.
     private let person = subject(1, .person, x: 0.15, y: 0.35, w: 0.15, h: 0.4)
-    private let sign = subject(2, .object, x: 0.6, y: 0.3, w: 0.12, h: 0.12)
+    private let sign = subject(2, .object, x: 0.6, y: 0.3, w: 0.14, h: 0.14)   // 2% of the picture.
 
     // MARK: Which shots
 

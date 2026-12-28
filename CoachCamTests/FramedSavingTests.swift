@@ -59,7 +59,7 @@ final class FrameRendererTests: XCTestCase {
     /// is untouched (recoverable).
     func testThreeShotsGiveThreeDifferentPhotosAndTheOriginalIsKept() throws {
         let person = subject(1, .person, x: 0.15, y: 0.35, w: 0.15, h: 0.4)
-        let sign = subject(2, .object, x: 0.6, y: 0.3, w: 0.12, h: 0.12)
+        let sign = subject(2, .object, x: 0.6, y: 0.3, w: 0.14, h: 0.14)
         let shots = ShotPlanner().rawShots([person, sign])
         XCTAssertEqual(shots.count, 3)
         let original = TestImages.quarters()
