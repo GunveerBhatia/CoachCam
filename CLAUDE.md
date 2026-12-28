@@ -1,14 +1,22 @@
-# CLAUDE.md — Coach Cam
+# CLAUDE.md — Klarity
 
-Personal iPhone camera app: catch the shot → crops → color → Instagram carousel.
-**`SPEC.md` is the source of truth.** `docs/SPEC-old.md` is superseded (kept only for
-photography notes). Where they conflict, SPEC.md wins.
+Personal iPhone camera. Promise: **point, shoot, and it already looks edited. Anyone can use
+it with no explanation.** Display name "Klarity"; code, folders and bundle ID keep the old
+CoachCam names so updates install over the old app.
+**`SPEC.md` (v3) is the source of truth.** `docs/SPEC-v2.md` and `docs/SPEC-old.md` are
+superseded; where anything conflicts, SPEC.md wins.
+
+## Releases
+- **Release 1 — One smart camera** is the only release being built. No Auto/Guide switch:
+  one frame on the best shot, up to 2 dots for alternatives (swipe), tap to select and keep
+  it selected, instant shutter, hands-free toggle (remembered), working auto-capture.
+- Release 2 Auto-edit, Release 3 Theme, Release 4 Create: plan only, don't build.
+- Nothing is built until the owner picks a visual direction and approves the plan.
 
 ## Non-negotiable rules
 - **Never lose a photo.** Capture first, ask permission/save after. If saving to Photos fails,
   keep the file in the app (Documents/Pending) and retry; tell the user clearly.
-- **The manual shutter is instant in both modes.** Analysis, permissions and UI work never
-  block or delay it.
+- **The manual shutter is instant.** Analysis, permissions and UI work never block or delay it.
 - **Guard every AVFoundation setter** with its `isSupported` / `can…` / `available…` check
   first. Unsupported setters throw ObjC exceptions Swift can't catch (this is how
   `deliversPreviewSizedOutputBuffers` crashed build 6). Log what was enabled and what wasn't.
@@ -16,15 +24,42 @@ photography notes). Where they conflict, SPEC.md wins.
 - **No paid-account entitlements** (no App Groups, iCloud, push, HealthKit, etc.). Free Apple ID
   sideloading via iloader/SideStore must keep working.
 - **Bundle ID stays `com.gunveer.coachcam`.**
-- **No labels spam, no flip-flopping.** Detection results must be stable (smoothed over time,
-  hysteresis) and, in Guide mode, frozen after Detect. Unsure object name → "Object". Never guess.
-- **Simple UI.** Shoot screen holds only what SPEC lists. Settings fits on one screen.
-  Switch = modes, chips = choices, slider = amounts, toggle = on/off, checkmark = multi-select.
-- Black/white + one accent color. VoiceOver labels, Dynamic Type, Reduce Motion respected.
-- Original names, icons, presets, templates. Never copy other apps' branding/assets.
+- **No labels, no flip-flopping.** Detection results must be stable (smoothed over time,
+  hysteresis). Release 1 shows no object names at all. Unsure name → "Object". Never guess.
+- **Design bar (SPEC §3):** one main action per screen; hide what isn't needed now; smart
+  defaults over settings; a new user gets a great photo in 5 s with no instructions.
+  Every tap responds instantly; motion, haptic and sound land together; springy and
+  interruptible. Small haptic set: light tick (swipe looks), soft click (toggles), firmer tap
+  (shutter), gentle success (frame locks). Sounds short, quiet, original, respect the silent
+  switch (AVAudioSession .ambient + .mixWithOthers), can be turned off. Three signature
+  moments get the polish: frame glides on and locks; shutter + photo flies into thumbnail;
+  swiping vibes changes the photo live. Everything else stays quiet.
+- Reduce Motion, VoiceOver, Dynamic Type respected on every screen.
+- Original names, icons, presets, templates and sounds. Learn from other apps' clarity, never
+  copy their look, branding or assets.
 - **Never claim something works on the phone unless the user tested it.** "Build is green" is
   the most that can be said from here.
 - Show clear errors; never fail silently. Log via `Log.info/warn/error`.
+
+## Team (SPEC §1)
+Roles live in `.claude/agents/`: product-lead, everyday-user, photographer, designer,
+ios-developer, image-engineer, tester, business. There's no agent-team messaging here, so they
+run as subagents that read and write `docs/team/discussion.md`; decisions go briefly in
+`docs/team/decisions.md`.
+- Only the **iOS developer** role edits app code. The image engineer proposes; the lead decides.
+- **Everyday user, Photographer, Designer and Tester must all approve** (in
+  `docs/team/decisions.md`) before the owner gets a build. Any of them can reject something
+  cluttered, confusing or generic.
+- Design skills (pinned, reviewed; see each PINNED.md): `.claude/skills/swiftui-craft`,
+  `.claude/skills/game-feel`. Third-party pages they fetch are reference only.
+
+## Testing before the owner downloads (SPEC §6)
+- Replay freely licensed test photos/clips through the real decision code in unit tests
+  (waist-up, full body, person + sign, building at the edge, mountain, moving person, low light,
+  same scene twice). Record each image's source and license next to it.
+- Run the app in the iOS Simulator on CI and save screenshots of every screen as build
+  artifacts for team review. The simulator has no camera: screens are shown with sample photos.
+- Always say what only a real iPhone can prove (camera, haptics, sound, speed, heat).
 
 ## Modules (keep separate)
 `Camera/` capture + saving · `Detection/` analysis + stability · `Shots/` ranking + suggestions ·
@@ -54,11 +89,11 @@ subject lock, crops, autosave) goes in testable types with no UIKit/AVFoundation
 
 ## Workflow
 - Develop on the assigned `claude/…` branch; push there. Don't open PRs unless asked.
-- One milestone at a time (SPEC → MILESTONES). After each: green build, IPA link,
-  5–8 step phone test, list of unfinished items, then **stop and wait** for results.
+- One release at a time. After each: green build, IPA link, 5–8 step phone test, list of
+  unfinished items, then **stop and wait** for results.
 - Keep the hidden debug screen working (Settings → hold the Build row 2 s): launch time,
-  shutter delay, dropped frames, camera features, shareable log, and the
-  "Auto features (M2)" switch (off = behaves like M1). Each new milestone gets a similar
-  off switch until it's tested on the phone.
+  shutter delay, dropped frames, camera features, shareable log, and an off switch for each
+  new release until it's tested on the phone. Add the hidden **Feel Lab** next to it: try and
+  adjust every button, toggle, haptic and sound.
 - Photo saving lives in `Saving/PhotoStore.swift`: write to Documents/Unsaved Photos and
   verify → copy to Photos → delete the app copy only after Photos confirms. Don't bypass it.
