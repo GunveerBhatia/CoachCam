@@ -1,0 +1,31 @@
+name: Runner probe (which Xcode and SDKs are installed)
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/runner-probe.yml"]
+  workflow_dispatch: {}
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Installed Xcodes and their SDKs
+        run: |
+          sw_vers
+          echo "== /Applications =="
+          ls -d /Applications/Xcode*.app || true
+          for x in /Applications/Xcode*.app; do
+            [ -L "$x" ] && continue
+            echo "===== $x"
+            /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$x/Contents/Info.plist" || true
+            DEVELOPER_DIR="$x/Contents/Developer" xcodebuild -version || true
+            DEVELOPER_DIR="$x/Contents/Developer" xcodebuild -showsdks 2>/dev/null | grep -iE "ios|simulator" || true
+          done
+          echo "== simulator runtimes =="
+          xcrun simctl list runtimes || true
