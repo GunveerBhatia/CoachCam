@@ -47,16 +47,15 @@ final class EditSession: ObservableObject {
         let data = self.data
         let fallback = original?.cgImage
         let started = CACurrentMediaTime()
-        let loaded = await Task.detached(priority: .userInitiated) { () -> (CIImage?, CIImage?, ColorGrid?, [CGRect], CGRect?) in
+        let loaded = await Task.detached(priority: .userInitiated) { () -> (CIImage?, CIImage?, ColorGrid?, Found) in
             var src: CIImage?
             if let data { src = PhotoRenderer.image(from: data) }
             if src == nil, let fallback { src = CIImage(cgImage: fallback) }
-            guard let src else { return (nil, nil, nil, [], nil) }
+            guard let src else { return (nil, nil, nil, Found()) }
             let prev = PhotoRenderer.scaled(src, maxSide: 1600)
-            guard let cg = PhotoRenderer.cgImage(PhotoRenderer.scaled(src, maxSide: 640)) else { return (src, prev, nil, [], nil) }
+            guard let cg = PhotoRenderer.cgImage(PhotoRenderer.scaled(src, maxSide: 640)) else { return (src, prev, nil, Found()) }
             let grid = ColorGrid.from(cg)
-            let (faces, subject) = EditSession.findSubject(cg)
-            return (src, prev, grid, faces, subject)
+            return (src, prev, grid, EditSession.findSubject(cg))
         }.value
         source = loaded.0
         preview = loaded.1
@@ -69,7 +68,12 @@ final class EditSession: ObservableObject {
         self.stats = stats
         looks = LookRecipe.ranked(for: stats)
         look = looks.first ?? .clean
-        scene = DarkroomPlan.scene(grid, subject: loaded.4, faces: loaded.3)
+        let found = loaded.3
+        scene = DarkroomPlan.scene(grid, subject: found.subject, faces: found.faces,
+                                   personMask: found.person, subjectMask: found.object)
+        Log.info(String(format: "Darkroom outlines: person %@ · subject %@", found.person.map { String(format: "%.0f%%", $0.coverage * 100) } ?? "none",
+                        found.object.map { String(format: "%.0f%%", $0.coverage * 100) } ?? "none")
+                 + ((scene?.personMask ?? scene?.subjectMask) == nil ? " · ovals only" : ""))
         if let cg = PhotoRenderer.cgImage(preview) { original = UIImage(cgImage: cg) }
         ready = true
         render()
@@ -170,12 +174,18 @@ final class EditSession: ObservableObject {
 
     // MARK: Saving
 
-    /// A full-size edited copy (JPEG). The original isn't touched.
+    /// A full-size edited copy (JPEG, with the original's location and camera details). The
+    /// original isn't touched.
     func renderFullSize() async -> Data? {
         guard let source else { return nil }
-        let p = params, edits = kept
-        return await Task.detached(priority: .userInitiated) {
-            PhotoRenderer.jpeg(PhotoRenderer.apply(edits, to: PhotoRenderer.apply(p, to: source)))
+        let p = params, edits = kept, original = data
+        return await Task.detached(priority: .userInitiated) { () -> Data? in
+            guard let jpeg = PhotoRenderer.jpeg(PhotoRenderer.apply(edits, to: PhotoRenderer.apply(p, to: source))) else { return nil }
+            // Keep location and camera details from the original.
+            guard let original else { return jpeg }
+            if let withDetails = PhotoMetadata.copying(from: original, into: jpeg) { return withDetails }
+            Log.warn("Edit: saved the copy without location and camera details")
+            return jpeg
         }.value
     }
 
@@ -187,24 +197,75 @@ final class EditSession: ObservableObject {
 
     // MARK: Finding the subject
 
-    /// Faces and the main subject (upright, 0–1, top-left origin). Nil when Vision finds nothing.
-    nonisolated static func findSubject(_ image: CGImage) -> ([CGRect], CGRect?) {
+    /// What Vision found in the photo (upright, 0–1, top-left origin).
+    struct Found {
+        var faces: [CGRect] = []
+        var subject: CGRect?
+        /// The people's real outline.
+        var person: ShapeMask?
+        /// The main subject's real outline (people, pets, objects).
+        var object: ShapeMask?
+    }
+
+    /// Faces, the main subject's box and the real outlines of people and the subject. Each
+    /// request may fail on its own (the simulator has no Neural Engine); what's missing stays nil.
+    nonisolated static func findSubject(_ image: CGImage) -> Found {
+        var found = Found()
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        func upright(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height) }
+
         let faces = VNDetectFaceRectanglesRequest()
         let attention = VNGenerateAttentionBasedSaliencyImageRequest()
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
         do {
             try handler.perform([faces, attention])
+            found.faces = (faces.results ?? []).map { upright($0.boundingBox) }
+            let salient = (attention.results?.first?.salientObjects ?? [])
+                .max { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height }
+            found.subject = salient.map { upright($0.boundingBox) }
+            // A subject covering almost everything isn't a subject.
+            if let s = found.subject, s.width * s.height > 0.7 { found.subject = nil }
         } catch {
-            Log.warn("Edit: Vision failed: \(error.localizedDescription)")
-            return ([], nil)
+            Log.warn("Edit: Vision faces/saliency failed: \(error.localizedDescription)")
         }
-        func upright(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height) }
-        let faceRects = (faces.results ?? []).map { upright($0.boundingBox) }
-        let salient = (attention.results?.first?.salientObjects ?? [])
-            .max { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height }
-        var subject = salient.map { upright($0.boundingBox) }
-        // A subject covering almost everything isn't a subject.
-        if let s = subject, s.width * s.height > 0.7 { subject = nil }
-        return (faceRects, subject)
+
+        let person = VNGeneratePersonSegmentationRequest()
+        person.qualityLevel = .balanced
+        do {
+            try handler.perform([person])
+            if let buffer = person.results?.first?.pixelBuffer { found.person = shapeMask(from: buffer) }
+        } catch {
+            Log.warn("Edit: person outline failed: \(error.localizedDescription)")
+        }
+
+        let objects = VNGenerateForegroundInstanceMaskRequest()
+        do {
+            try handler.perform([objects])
+            if let obs = objects.results?.first, !obs.allInstances.isEmpty {
+                let buffer = try obs.generateScaledMaskForImage(forInstances: obs.allInstances, from: handler)
+                found.object = shapeMask(from: buffer)
+            }
+        } catch {
+            Log.warn("Edit: subject outline failed: \(error.localizedDescription)")
+        }
+        return found
+    }
+
+    private nonisolated static let maskContext = CIContext(options: [.cacheIntermediates: false])
+
+    /// A Vision mask (any pixel format) as a 48 × 64 coverage grid, upright.
+    nonisolated static func shapeMask(from buffer: CVPixelBuffer, width: Int = 48, height: Int = 64) -> ShapeMask? {
+        let ci = CIImage(cvPixelBuffer: buffer)
+        guard let cg = maskContext.createCGImage(ci, from: ci.extent) else { return nil }
+        var bytes = [UInt8](repeating: 0, count: width * height)
+        let drawn: Bool = bytes.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        // CGContext rows start at the top in memory.
+        return ShapeMask(width: width, height: height, values: bytes.map { Float($0) / 255 })
     }
 }

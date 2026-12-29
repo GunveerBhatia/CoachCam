@@ -15,6 +15,16 @@ struct AreaEdit: Equatable, Identifiable {
     var warmth: Double = 0
     /// Local contrast (clarity only), 0–1.
     var clarity: Double = 0
+    /// The real outline this edit follows (Vision's person or subject mask). nil = the oval.
+    var shape: ShapeMask?
+    /// `.inside`: only on the shape, within (a little around) `area`. `.avoid`: the oval
+    /// edit, but kept off the shape (darkening the edges never darkens the person).
+    var shapeUse: ShapeUse = .inside
+
+    enum ShapeUse: Equatable { case inside, avoid }
+
+    /// Follows a real outline (not just an oval).
+    var followsShape: Bool { shape != nil }
 
     var label: String {
         switch kind {
@@ -32,6 +42,25 @@ struct AreaEdit: Equatable, Identifiable {
 
     /// How strongly this edit touches point p (0–1), with a soft edge.
     func weight(at p: CGPoint) -> Double {
+        guard let shape else { return ovalWeight(at: p) }
+        let s = Double(shape.value(at: p))
+        switch shapeUse {
+        case .inside: return s * boxWeight(at: p)
+        case .avoid: return ovalWeight(at: p) * (1 - s)
+        }
+    }
+
+    /// 1 inside `area`, fading to 0 a little outside it.
+    func boxWeight(at p: CGPoint) -> Double {
+        let margin = 0.05
+        let dx = max(0, Double(area.minX - p.x), Double(p.x - area.maxX))
+        let dy = max(0, Double(area.minY - p.y), Double(p.y - area.maxY))
+        let d = max(dx, dy)
+        return d <= 0 ? 1 : (d >= margin ? 0 : 1 - smooth(d / margin))
+    }
+
+    /// The soft oval (or, inverted, everything outside it).
+    func ovalWeight(at p: CGPoint) -> Double {
         let rx = max(0.001, area.width / 2), ry = max(0.001, area.height / 2)
         let dx = (p.x - area.midX) / rx, dy = (p.y - area.midY) / ry
         let d = Double((dx * dx + dy * dy).squareRoot())
@@ -55,6 +84,10 @@ struct DarkroomScene: Equatable {
     /// A dark, busy band at the bottom.
     var foreground: CGRect?
     var stats: PhotoStats
+    /// The people's real outline (Vision person segmentation), if found.
+    var personMask: ShapeMask?
+    /// The main subject's real outline (Vision subject lifting), if found.
+    var subjectMask: ShapeMask?
 }
 
 /// Plans 3–5 local edits the way a printer works in a darkroom: calm bright spots, lift the
@@ -63,7 +96,10 @@ struct DarkroomScene: Equatable {
 enum DarkroomPlan {
     static let maxStops = 0.65
 
-    static func scene(_ grid: ColorGrid, subject: CGRect?, faces: [CGRect]) -> DarkroomScene {
+    static func scene(_ grid: ColorGrid, subject: CGRect?, faces: [CGRect],
+                      personMask: ShapeMask? = nil, subjectMask: ShapeMask? = nil) -> DarkroomScene {
+        let personMask = personMask.flatMap { $0.isUsable ? $0.feathered() : nil }
+        let subjectMask = subjectMask.flatMap { $0.isUsable ? $0.feathered() : nil }
         let stats = PhotoStats(grid)
         // The light: centroid of the brightest 4% of cells.
         let order = (0..<grid.count).sorted { grid.luma($0) > grid.luma($1) }
@@ -84,8 +120,9 @@ enum DarkroomPlan {
                 }
             }
         }
-        // The subject: given (person, saliency), else the biggest face area.
-        var subj = subject
+        // The subject: the real outline's box when Vision found one, else the given box
+        // (saliency), else the biggest face area.
+        var subj = (subjectMask ?? personMask)?.bounds ?? subject
         if subj == nil, let f = faces.max(by: { $0.width * $0.height < $1.width * $1.height }) {
             subj = f.insetBy(dx: -f.width * 0.8, dy: -f.height * 0.8)
         }
@@ -99,7 +136,8 @@ enum DarkroomPlan {
         }
         let face = faces.filter { f in subj.map { $0.intersects(f) } ?? true }
             .max(by: { $0.width * $0.height < $1.width * $1.height })
-        return DarkroomScene(light: light, subject: subj, face: face, hotspot: hotspot, foreground: fg, stats: stats)
+        return DarkroomScene(light: light, subject: subj, face: face, hotspot: hotspot, foreground: fg, stats: stats,
+                             personMask: personMask, subjectMask: subjectMask)
     }
 
     /// The styles Refresh goes through, so each one is clearly different.
@@ -109,9 +147,18 @@ enum DarkroomPlan {
         let style = Style.allCases[((variant % Style.allCases.count) + Style.allCases.count) % Style.allCases.count]
         let s = scene.stats
         var edits: [AreaEdit] = []
-        func add(_ kind: AreaEdit.Kind, _ area: CGRect, _ stops: Double, warmth: Double = 0, clarity: Double = 0) {
+        func add(_ kind: AreaEdit.Kind, _ area: CGRect, _ stops: Double, warmth: Double = 0, clarity: Double = 0,
+                 shape: ShapeMask? = nil, use: AreaEdit.ShapeUse = .inside) {
             edits.append(AreaEdit(id: edits.count, kind: kind, area: area,
-                                  stops: max(-maxStops, min(maxStops, stops)), warmth: warmth, clarity: clarity))
+                                  stops: max(-maxStops, min(maxStops, stops)), warmth: warmth, clarity: clarity,
+                                  shape: shape, shapeUse: use))
+        }
+        // Real outlines (ovals when Vision found none).
+        let person = scene.personMask
+        let subjectShape = scene.subjectMask ?? scene.personMask
+        func onPerson(_ r: CGRect) -> ShapeMask? {
+            guard let person, person.value(at: CGPoint(x: r.midX, y: r.midY)) >= 0.5 else { return nil }
+            return person
         }
         let w: (calm: Double, lift: Double, glow: Double, edges: Double, shadows: Double)
         switch style {
@@ -125,12 +172,14 @@ enum DarkroomPlan {
         }
         if let face = scene.face, w.lift > 0 {
             // The face gets the light; the body a little.
-            add(.liftSubject, face.insetBy(dx: -face.width * 0.8, dy: -face.height * 0.8), 0.3 * w.lift)
+            add(.liftSubject, face.insetBy(dx: -face.width * 0.8, dy: -face.height * 0.8), 0.3 * w.lift, shape: onPerson(face))
             if let subject = scene.subject, subject.height > face.height * 2.5 {
-                add(.liftBody, subject.insetBy(dx: -subject.width * 0.1, dy: -subject.height * 0.05), 0.15 * w.lift)
+                add(.liftBody, subject.insetBy(dx: -subject.width * 0.1, dy: -subject.height * 0.05), 0.15 * w.lift,
+                    shape: onPerson(face))
             }
         } else if let subject = scene.subject, w.lift > 0 {
-            add(.liftSubject, subject.insetBy(dx: -subject.width * 0.15, dy: -subject.height * 0.1), 0.32 * w.lift)
+            add(.liftSubject, subject.insetBy(dx: -subject.width * 0.15, dy: -subject.height * 0.1), 0.32 * w.lift,
+                shape: subjectShape)
         }
         if let light = scene.light, w.glow > 0 {
             // Between the light and the middle (or the subject): where light would spill.
@@ -139,13 +188,14 @@ enum DarkroomPlan {
             add(.glow, CGRect(x: c.x - 0.3, y: c.y - 0.3, width: 0.6, height: 0.6), 0.2 * w.glow, warmth: 0.025 * w.glow)
         }
         if w.edges > 0 {
-            add(.deepenEdges, CGRect(x: -0.12, y: -0.1, width: 1.24, height: 1.2), -0.32 * w.edges)
+            add(.deepenEdges, CGRect(x: -0.12, y: -0.1, width: 1.24, height: 1.2), -0.32 * w.edges,
+                shape: subjectShape, use: .avoid)
         }
         if let fg = scene.foreground, w.shadows > 0 {
-            add(.deepenShadows, fg, -0.25 * w.shadows)
+            add(.deepenShadows, fg, -0.25 * w.shadows, shape: person, use: .avoid)
         }
         if style == .moody || style == .natural, let subject = scene.subject, edits.count < 5 {
-            add(.clarity, subject, 0, clarity: style == .moody ? 0.5 : 0.3)
+            add(.clarity, subject, 0, clarity: style == .moody ? 0.5 : 0.3, shape: subjectShape)
         }
         // At least 3: a gentle lift in the middle when nothing else was found.
         if edits.count < 3 {
@@ -243,6 +293,29 @@ enum Scribble {
         }
         let a = edit.area
         guard a.width > 0.01, a.height > 0.01 else { return [] }
+        if let shape = edit.shape, edit.shapeUse == .inside {
+            // Hatching along the real outline: each row spans the shape where it is.
+            let top = max(0.01, a.minY), bottom = min(0.99, a.maxY)
+            let rows = max(3, min(9, Int((bottom - top) / 0.045)))
+            var pts: [CGPoint] = []
+            var k = 0
+            for r in 0..<rows {
+                let y = top + (bottom - top) * (CGFloat(r) + 0.5) / CGFloat(rows)
+                guard let span = shape.span(atY: y, within: max(0, a.minX)...min(1, a.maxX)) else { continue }
+                // A little inside the outline, so the line stays on the subject.
+                let inset = (span.upperBound - span.lowerBound) * 0.08
+                let left = span.lowerBound + inset, right = max(left, span.upperBound - inset)
+                let jy = CGFloat(0.008 * (rng.next() - 0.5))
+                let row = k % 2 == 0 ? [left, right] : [right, left]
+                for x in row {
+                    let jx = CGFloat(0.008 * (rng.next() - 0.5))
+                    pts.append(CGPoint(x: min(0.99, max(0.01, x + jx)), y: min(0.99, max(0.01, y + jy))))
+                }
+                k += 1
+            }
+            if k >= 2 { return pts }
+            // Too little of the shape here: the oval hatching below.
+        }
         // Zig-zag hatching over the core of the ellipse (within 0.6 of its radius, where the
         // edit is at full strength), kept on screen.
         let rows = max(3, min(7, Int(a.height / 0.05)))

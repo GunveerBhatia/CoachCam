@@ -130,8 +130,54 @@ enum PhotoRenderer {
         return img
     }
 
-    /// A soft elliptical mask (white = edited) matching `AreaEdit.weight`.
+    /// The mask (white = edited) matching `AreaEdit.weight`: the real outline when the edit
+    /// follows one, else a soft oval.
     static func mask(for e: AreaEdit, extent: CGRect) -> CIImage? {
+        guard let shape = e.shape, let outline = shapeImage(shape, extent: extent) else { return ovalMask(for: e, extent: extent) }
+        switch e.shapeUse {
+        case .inside:
+            // The outline, only within (a little around) the edit's box.
+            let w = extent.width, h = extent.height
+            let box = CGRect(x: extent.minX + e.area.minX * w, y: extent.minY + (1 - e.area.maxY) * h,
+                             width: e.area.width * w, height: e.area.height * h)
+            let soft = max(w, h) * 0.025
+            let white = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: box.intersection(extent.insetBy(dx: -soft * 4, dy: -soft * 4)))
+            let black = CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: extent.insetBy(dx: -soft * 4, dy: -soft * 4))
+            let boxMask = white.composited(over: black).applyingGaussianBlur(sigma: Double(soft)).cropped(to: extent)
+            return multiply(outline, boxMask)?.cropped(to: extent)
+        case .avoid:
+            guard let oval = ovalMask(for: e, extent: extent) else { return nil }
+            return multiply(oval, outline.applyingFilter("CIColorInvert"))?.cropped(to: extent)
+        }
+    }
+
+    private static func multiply(_ a: CIImage, _ b: CIImage) -> CIImage? {
+        let f = CIFilter.multiplyCompositing()
+        f.inputImage = a
+        f.backgroundImage = b
+        return f.outputImage
+    }
+
+    /// The outline grid as a soft grey picture covering `extent`.
+    static func shapeImage(_ shape: ShapeMask, extent: CGRect) -> CIImage? {
+        var bytes = [UInt8](repeating: 0, count: shape.width * shape.height * 4)
+        for i in 0..<(shape.width * shape.height) {
+            let v = UInt8(max(0, min(255, shape.values[i] * 255)))
+            bytes[i * 4] = v; bytes[i * 4 + 1] = v; bytes[i * 4 + 2] = v; bytes[i * 4 + 3] = 255
+        }
+        // CIImage(bitmapData:) reads the first row as the top of the picture.
+        let small = CIImage(bitmapData: Data(bytes), bytesPerRow: shape.width * 4,
+                            size: CGSize(width: shape.width, height: shape.height), format: .RGBA8, colorSpace: nil)
+        let sx = extent.width / CGFloat(shape.width), sy = extent.height / CGFloat(shape.height)
+        let scaled = small.clampedToExtent().samplingLinear()
+            .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+            .transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
+        // Soften the cell steps so the edit fades at the outline.
+        return scaled.applyingGaussianBlur(sigma: Double(max(sx, sy) * 0.6)).cropped(to: extent)
+    }
+
+    /// A soft elliptical mask (white = edited).
+    static func ovalMask(for e: AreaEdit, extent: CGRect) -> CIImage? {
         // Core Image's origin is bottom-left.
         let w = extent.width, h = extent.height
         let cx = extent.minX + e.area.midX * w
