@@ -159,6 +159,28 @@ jobs:
           grep -E "Test Case .*skipped" test.log | sed 's/^/::warning::UNVERIFIED (needs a real iPhone): /' || true
           # grep fails the step if no test results were printed at all.
 
+      - name: Screenshots of every screen (Simulator, sample photo)
+        continue-on-error: true
+        run: |
+          UDID=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next((x["udid"] for v in d.values() for x in v), ""))')
+          mkdir -p screenshots
+          for screen in shoot drawer results darkroom; do
+            xcrun simctl terminate "$UDID" com.gunveer.coachcam || true
+            xcrun simctl launch "$UDID" com.gunveer.coachcam -demo "$screen" || continue
+            sleep 9
+            xcrun simctl io "$UDID" screenshot "screenshots/$screen.png" || true
+          done
+          ls -l screenshots
+
+      - name: Upload screenshots
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-build-${{ github.run_number }}
+          path: screenshots
+          retention-days: 14
+
       - name: Package .ipa
         run: |
           mkdir -p Payload

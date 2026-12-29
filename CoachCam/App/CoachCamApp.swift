@@ -17,6 +17,10 @@ struct CoachCamApp: App {
         WindowGroup {
             if isRunningTests {
                 Color.black
+            } else if let demo = DemoScreens.requested {
+                DemoScreens.view(demo)
+                    .tint(Theme.ink)
+                    .preferredColorScheme(.dark)
             } else {
                 RootView()
                     .preferredColorScheme(.dark)
