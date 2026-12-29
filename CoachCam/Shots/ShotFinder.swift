@@ -266,7 +266,7 @@ enum ShotFinder {
                 }
                 // (And the nearer its centre, the better.)
                 let gap = Double(hypot(frame.midX - main.box.midX, frame.midY - main.box.midY))
-                penalty += 0.04 * min(1, gap / max(Double(hypot(main.box.width, main.box.height)) / 2, 0.01))
+                penalty += 0.1 * min(1, gap / max(Double(hypot(main.box.width, main.box.height)) / 2, 0.01))
             }
         } else if widest, abs(frame.midX - 0.5) < 0.02, abs(frame.midY - 0.5) < 0.02 {
             kind = .wide
@@ -362,6 +362,8 @@ enum ShotFinder {
         if lens < 0.99 { penalty += 0.04 }
         if lens < 0.99, closeUp { penalty += 0.04 }   // A close-up wants a longer lens.
         if lens > 2.01 { penalty += 0.04 * Double(log2(lens / 2)) }
+        // A speck blown up past 2× is a soft, grainy photo: show it with the place instead.
+        if lens > 1.99, let main, main.box.height < 0.15 { penalty += 0.1; notes.append("small and soft") }
         // Never the ultra-wide for a close face.
         // (Unless it's too close for anything else: a baby filling the view, two people at a table.)
         if lens < 0.99, !bigFaces(input).isEmpty, facesFitAt1x(input) { return nil }
@@ -625,9 +627,13 @@ enum ShotFinder {
         // The whole view has to be clearly the best photo (not just the safe one), and a
         // close-up has to be clearly better to come first (an intentional close-up).
         func firstScore(_ o: ShotOption) -> Double {
-            o.score - (isWholeView(o) ? wholeViewMargin : 0) - (o.kind == .detail ? closeMargin(o) : 0)
+            o.score - (isWholeView(o) ? (smallFigures ? -0.05 : wholeViewMargin) : 0) - (o.kind == .detail ? closeMargin(o) : 0)
                 - (viewMain != nil && o.subjectID != viewMain && !isWholeView(o) ? mainMargin : 0)
         }
+        // A wide place with only small figures in it (a beach full of kites): the place is the photo.
+        let smallFigures = input.map { i in
+            i.landscape > 0 && i.subjects.filter { !$0.isScene }.allSatisfy { $0.box.height < 0.15 }
+        } ?? false
         // A close-up of a plate or a cake is a real photo; of a dog or a bed it's a fragment.
         func closeMargin(_ o: ShotOption) -> Double {
             guard let s = input?.subjects.first(where: { $0.id == o.subjectID }) else { return closeUpMarginBig }
