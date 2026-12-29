@@ -75,3 +75,5 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
   discussion.md). Honest gaps for the owner: no "level" cue; leading lines and colour contrast not
   measured (brightness contrast only); tracking proven in simulation only. With a look-alike next
   to it, a subject that moves while hidden stays lost until you tap again (safe by design).
+- **Build 40 sent to the owner** (pick › guide › lock): green, 146 of 147 tests passed, 1 skipped
+  as UNVERIFIED (Photos framed save, needs a real iPhone). Tracking proven in simulation only.
