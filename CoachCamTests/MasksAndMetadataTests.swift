@@ -150,3 +150,36 @@ final class PhotoMetadataTests: XCTestCase {
         XCTAssertNil(PhotoMetadata.copying(from: Data([1, 2, 3]), into: try jpeg([:])))
     }
 }
+
+final class ModelSketchTests: XCTestCase {
+    func testBadgesStayInsideAndApart() {
+        let size = CGSize(width: 576, height: 768)
+        let rects = [CGRect(x: 0, y: 0, width: 1, height: 1), CGRect(x: 0, y: 0, width: 0.5, height: 0.5),
+                     CGRect(x: 0.6, y: 0.3, width: 0.3, height: 0.3), CGRect(x: 0.98, y: 0.98, width: 0.1, height: 0.1)]
+        let r: CGFloat = 26
+        let c = ModelSketch.badgeCentres(for: rects, size: size, radius: r)
+        XCTAssertEqual(c.count, 4)
+        for (i, p) in c.enumerated() {
+            XCTAssertTrue(CGRect(origin: .zero, size: size).insetBy(dx: r, dy: r).contains(p), "badge \(i) leaves the picture")
+            for q in c[..<i] { XCTAssertGreaterThanOrEqual(hypot(p.x - q.x, p.y - q.y), r * 2, "badges overlap") }
+        }
+    }
+
+    func testDrawsTheFramesOnTheView() throws {
+        let grid = testPhoto(skin: skinTones[2], width: 96, height: 128)
+        let view = try XCTUnwrap(PhotoRenderer.cgImage(try XCTUnwrap(ciImage(grid))))
+        let sketch = try XCTUnwrap(ModelSketch.numbered(view, frames: [CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)]))
+        XCTAssertEqual(sketch.width, 96)
+        XCTAssertEqual(sketch.height, 128)
+        let g = try XCTUnwrap(ColorGrid.from(sketch, width: 96, height: 128))
+        // The box's bottom edge (yellow) is drawn where the frame is, upright.
+        var yellow = 0
+        for x in 30...66 {
+            for y in 93...97 {
+                let i = y * 96 + x
+                if g.r[i] > 0.8, g.g[i] > 0.6, g.b[i] < 0.3 { yellow += 1 }
+            }
+        }
+        XCTAssertGreaterThan(yellow, 10, "the frame's edge is drawn at the bottom of the box")
+    }
+}

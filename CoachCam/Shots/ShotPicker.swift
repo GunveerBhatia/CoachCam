@@ -4,11 +4,13 @@ import Foundation
 import FoundationModels
 #endif
 
-/// What a picker is told: the numbered frames on offer (in words) and what Apple's scene
-/// classifier thinks the place is.
-struct PickerFacts: Equatable {
+/// What a picker is told: the numbered frames on offer (in words), what Apple's scene
+/// classifier thinks the place is, and the real view with the frames drawn and numbered on
+/// it (`ModelSketch`).
+struct PickerFacts {
     var options: [ShotOption]
     var sceneLabels: [String]
+    var image: CGImage?
 }
 
 /// A picker's answer. It may choose one of the numbered frames (0-based), name it (2–4
@@ -24,6 +26,8 @@ struct PickerAnswer: Equatable {
 protocol ShotPicker: AnyObject {
     var name: String { get }
     var isAvailable: Bool { get }
+    /// Whether the last answer really came from looking at the image (for the log).
+    var lastUsedImage: Bool { get }
     func answer(_ facts: PickerFacts) async -> PickerAnswer?
 }
 
@@ -95,14 +99,17 @@ enum PickerText {
 final class RuleShotPicker: ShotPicker {
     let name = "rules"
     var isAvailable: Bool { true }
+    var lastUsedImage: Bool { false }
     func answer(_ facts: PickerFacts) async -> PickerAnswer? { nil }
 }
 
 /// Apple's on-device language model (Apple Intelligence), when this iPhone has it turned on.
-/// It reads the numbered frames in words and answers "number | label | tip". It never places
-/// a frame; that stays with the measured frames.
+/// It looks at the real view with the candidate frames drawn and numbered on it (where this
+/// iOS lets the model take images), plus the same frames in words, and answers
+/// "number | label | tip". It never places a frame; that stays with the measured frames.
 final class OnDeviceShotPicker: ShotPicker {
     let name = "on-device model"
+    private(set) var lastUsedImage = false
 
     var isAvailable: Bool {
         #if canImport(FoundationModels)
@@ -115,7 +122,7 @@ final class OnDeviceShotPicker: ShotPicker {
     var availabilityNote: String {
         #if canImport(FoundationModels)
         switch SystemLanguageModel.default.availability {
-        case .available: return "available"
+        case .available: return "available" + (OnDeviceImagePrompt.supported ? ", takes images" : ", words only on this iOS")
         case .unavailable(let reason): return "unavailable (\(reason))"
         @unknown default: return "unknown"
         }
@@ -124,18 +131,39 @@ final class OnDeviceShotPicker: ShotPicker {
         #endif
     }
 
+    static let instructions = """
+        You help someone take a photo with their phone. You see the camera view with candidate \
+        photo frames drawn as yellow boxes, each with a number. Choose the frame that makes the \
+        best photo: a clear subject, nothing cut off, a clean background. \
+        Reply with exactly one line: number | label | tip. \
+        number: the best frame's number. label: 2 to 4 plain words naming what is really in that \
+        frame. tip: at most 6 words telling the photographer one thing to do. No numbers in the tip. \
+        Never give positions or coordinates.
+        """
+
+    static let wordsOnlyInstructions = """
+        You help someone take a photo with their phone. You get numbered candidate photos \
+        described in words. Reply with exactly one line: number | label | tip. \
+        number: the best candidate. label: 2 to 4 plain words naming what the photo shows. \
+        tip: at most 6 words telling the photographer one thing to do. No numbers in the tip.
+        """
+
     func answer(_ facts: PickerFacts) async -> PickerAnswer? {
+        lastUsedImage = false
         #if canImport(FoundationModels)
         guard isAvailable, !facts.options.isEmpty else { return nil }
-        let prompt = Self.describe(facts) + "\nWhich number is the best photo? Reply on one line: number | label | tip"
+        let words = Self.describe(facts)
         do {
-            let session = LanguageModelSession(instructions: """
-                You help someone take a photo with their phone. You get numbered candidate photos \
-                described in words. Reply with exactly one line: number | label | tip. \
-                number: the best candidate. label: 2 to 4 plain words naming what the photo shows. \
-                tip: at most 6 words telling the photographer one thing to do. No numbers in the tip.
-                """)
-            let response = try await session.respond(to: prompt)
+            if let image = facts.image, OnDeviceImagePrompt.supported {
+                let question = words + "\nThe numbers above match the numbered boxes in the picture. "
+                    + "Which number is the best photo? Reply on one line: number | label | tip"
+                if let text = try await OnDeviceImagePrompt.respond(instructions: Self.instructions, text: question, image: image) {
+                    lastUsedImage = true
+                    return PickerText.parse(text, count: facts.options.count)
+                }
+            }
+            let session = LanguageModelSession(instructions: Self.wordsOnlyInstructions)
+            let response = try await session.respond(to: words + "\nWhich number is the best photo? Reply on one line: number | label | tip")
             return PickerText.parse(response.content, count: facts.options.count)
         } catch {
             Log.warn("On-device picker failed: \(error.localizedDescription)")

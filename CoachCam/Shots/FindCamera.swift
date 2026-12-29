@@ -86,6 +86,8 @@ final class FindCamera: ObservableObject {
     let analyzer = FrameAnalyzer()
     let motion = MotionService()
     let places: PlaceTracker
+    /// A colour picture of the view for the on-device model (only when asked).
+    let snapshot = FrameSnapshot()
     private(set) var picker: ShotPicker
     private weak var camera: CameraService?
     private let shotLog = ShotLog.shared
@@ -107,6 +109,8 @@ final class FindCamera: ObservableObject {
     private var lastScoring = 0.0
     private var pickerAsked: [Int] = []
     private var pickerStarted = 0.0
+    /// When the still moment the model was asked in began (its pick counts only within it).
+    private var pickerStill: Double?
     private var aimStartTurn: (x: Double, y: Double)?
     private var lastHolds: [Int: HeldPlace.Hold] = [:]
     private var lastScores: [Int: Double] = [:]
@@ -141,10 +145,11 @@ final class FindCamera: ObservableObject {
         self.camera = camera
         running = true
         motion.start()
-        let analyzer = analyzer, places = places
+        let analyzer = analyzer, places = places, snapshot = snapshot
         camera.frameHandler = { sampleBuffer, info in
             analyzer.consider(sampleBuffer, info: info)
             places.consider(sampleBuffer, info: info)
+            snapshot.consider(sampleBuffer, info: info)
         }
         if thermalObserver == nil {
             thermalObserver = NotificationCenter.default.addObserver(
@@ -551,31 +556,66 @@ final class FindCamera: ObservableObject {
         showTip()
     }
 
-    /// Asks the picker (on-device model) for a label and a tip. Never waited for.
+    /// Asks the picker (on-device model) to choose among the frames, name the shot and give a
+    /// tip. Never waited for: the rules' best frame is shown at once and stays if the model is
+    /// slow, unsure or missing. It sees the real view with the frames numbered on it.
     private func askPicker(time: Double) {
         let ids = options.map(\.id)
         guard ids != pickerAsked, picker.isAvailable, !(picker is RuleShotPicker) else { return }
         pickerAsked = ids
         pickerStarted = CACurrentMediaTime()
-        let facts = PickerFacts(options: options, sceneLabels: lastSceneLabels)
+        pickerStill = steadySince
+        let frames = options.map(\.rect)
+        let base = PickerFacts(options: options, sceneLabels: lastSceneLabels, image: nil)
         let picker = picker
-        Task { [weak self] in
-            let answer = await picker.answer(facts)
-            await MainActor.run { self?.received(answer, for: ids) }
+        snapshot.request { [weak self] view in
+            guard let self, self.pickerAsked == ids else { return }
+            let snapMs = (CACurrentMediaTime() - self.pickerStarted) * 1000
+            Task.detached(priority: .userInitiated) { [weak self] in
+                var facts = base
+                facts.image = view.flatMap { ModelSketch.numbered($0, frames: frames) }
+                let askedAt = CACurrentMediaTime()
+                let answer = await picker.answer(facts)
+                let modelS = CACurrentMediaTime() - askedAt
+                let sawImage = facts.image != nil, usedImage = picker.lastUsedImage
+                await MainActor.run {
+                    self?.received(answer, for: ids, modelSeconds: modelS, snapshotMs: snapMs, sawImage: sawImage,
+                                   usedImage: usedImage)
+                }
+            }
         }
     }
 
-    private func received(_ answer: PickerAnswer?, for ids: [Int]) {
-        let took = CACurrentMediaTime() - pickerStarted
-        guard let answer else { shotLog.add(String(format: "  model: no answer (%.1f s)", took)); return }
-        shotLog.add(String(format: "  model (%.1f s): choice %@ · label %@ · tip %@", took,
-                           answer.choice.map { "\($0 + 1)" } ?? "-", answer.label ?? "-", answer.tip ?? "-"))
-        guard options.map(\.id) == ids else { return }   // The frames changed meanwhile.
-        // Its choice only counts before you pick and while you're still holding still.
-        if target == nil, sweep == nil, let c = answer.choice, c > 0, c < ids.count, steadySince != nil, took < 2.5 {
-            board.promote(id: ids[c])
-            options = board.options
+    private func received(_ answer: PickerAnswer?, for ids: [Int], modelSeconds: Double, snapshotMs: Double,
+                          sawImage: Bool, usedImage: Bool) {
+        let total = CACurrentMediaTime() - pickerStarted
+        let rules = options.first.map { o in String(format: "#1 %@ %@ (%.2f)", o.kind.rawValue, lensText(o.lens), o.score) } ?? "-"
+        let input = usedImage ? "image + words" : (sawImage ? "words only (image not accepted)" : "words only")
+        guard let answer else {
+            shotLog.add(String(format: "PICK rules %@ · model: no answer · model %.1f s (%@) · kept rules", rules, modelSeconds, input))
+            return
         }
+        // Its choice only counts while the same frames are on offer, before you pick, and
+        // only if you haven't moved since it was asked: the frame never changes once you move.
+        var verdict = "agrees"
+        if let c = answer.choice, c > 0 {
+            if options.map(\.id) != ids { verdict = "kept rules (frames changed)" }
+            else if target != nil || sweep != nil { verdict = "kept rules (you had picked)" }
+            else if steadySince == nil || steadySince != pickerStill { verdict = "kept rules (you moved)" }
+            else if total > 6 { verdict = "kept rules (too late)" }
+            else if c >= ids.count { verdict = "kept rules (no such frame)" }
+            else {
+                board.promote(id: ids[c])
+                options = board.options
+                verdict = "USED model's pick"
+            }
+        } else if answer.choice == nil {
+            verdict = "no pick"
+        }
+        shotLog.add(String(format: "PICK rules %@ · model #%@ \"%@\" tip \"%@\" · model %.1f s, view %.0f ms (%@) · %@",
+                           rules, answer.choice.map { "\($0 + 1)" } ?? "-", answer.label ?? "-", answer.tip ?? "-",
+                           modelSeconds, snapshotMs, input, verdict))
+        guard options.map(\.id).sorted() == ids.sorted() else { return }
         if target == nil || target?.id == options.first?.id { label = answer.label }
         modelTip = answer.tip
         showTip()
