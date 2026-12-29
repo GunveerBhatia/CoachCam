@@ -32,6 +32,10 @@ test, not as photos. Whole view first: 14 of 136 over all 34 photos (≤ 15% is 
 - A close-up of food, flowers or a cake (fine detail) may come first when it's better by 0.05;
   a close-up of a dog, a bed or a sofa needs 0.12. The strongest close-up is always offered.
 - A frame about something other than the main thing needs to be 0.08 better.
+- A close-up comes first only if it holds the middle of its subject (the cake, not the
+  topper), and a close-up wants a longer lens than 0.7×. Food on a plate may be cropped by a
+  close-up of the plate.
+- A person with no visible face is never framed as a strip of their side.
 - Light sources are never the subject. The eye line sits in the upper part of a portrait.
 
 Photos: COCO 2017 validation set, original photos on Flickr, licences below. These sheets are
@@ -40,7 +44,7 @@ adaptations shared under the same licences.
 ## Unposed photos
 | Photo | Build 53 first pick | Build A first pick | Why it won | Source |
 |---|---|---|---|---|
-| baby_cake | detail 2× (0.40) | wide 0.5× (0.88) | fill 0.60, lines, layers | [photo](http://farm9.staticflickr.com/8030/8037209348_6491cf571e_z.jpg), CC BY 2.0 |
+| baby_cake | detail 2× (0.40) | subject 0.7× (0.85) | cut 0.31, fill 0.84, lines | [photo](http://farm9.staticflickr.com/8030/8037209348_6491cf571e_z.jpg), CC BY 2.0 |
 | cake_cut | light 2× (0.66) | subject 1× (0.54) | cut 0.42, cuts object, fill 1.00, lines, tone, layers | [photo](http://farm3.staticflickr.com/2728/4421878446_e5505c825a_z.jpg), CC BY-SA 2.0 |
 | control_room | subject 1× (0.94) | subject 1.4× (1.00) | cut 0.31, eyes low, fill 0.48, lines, tone, layers | [photo](http://farm4.staticflickr.com/3179/2986591710_d76622fdf0_z.jpg), CC BY 2.0 |
 | gear_desk | light 2× (0.72) | subject 1× (0.76) | fill 0.60, lines, tone, layers | [photo](http://farm3.staticflickr.com/2797/4256603007_6fbbea22de_z.jpg), CC BY 2.0 |
@@ -55,18 +59,18 @@ adaptations shared under the same licences.
 |---|---|---|---|---|
 | beach | subject 2× (0.94) | subject 3× (0.98) | fill 0.37, whole body, setting, lines | [photo](http://farm4.staticflickr.com/3035/2385648150_d58d525cbe_z.jpg), CC BY 2.0 |
 | bed | light 2× (0.73) | wide 0.5× (0.81) | fill 0.46, setting, lines, tone, layers | [photo](http://farm4.staticflickr.com/3772/9124536029_b9eaf76c3e_z.jpg), CC BY 2.0 |
-| bed2 | light 2× (0.80) | detail 2× (0.71) | texture 28, fill 0.89, lines, tone, layers | [photo](http://farm1.staticflickr.com/224/474446555_8c2af75370_z.jpg), CC BY 2.0 |
+| bed2 | light 2× (0.80) | wide 0.5× (0.72) | cut by the view, fill 0.26, setting, lines, tone, layers | [photo](http://farm1.staticflickr.com/224/474446555_8c2af75370_z.jpg), CC BY 2.0 |
 | bench | wide 1× (0.40) | wide 0.5× (0.96) | fill 0.27, with object, whole body, lines | [photo](http://farm5.staticflickr.com/4057/4551440072_6100545cec_z.jpg), CC BY 2.0 |
 | bike | subject 1× (0.74) | subject 1× (0.71) | cut by the view, fill 0.48, setting, lines, tone, layers | [photo](http://farm4.staticflickr.com/3412/3308735477_1db07df522_z.jpg), CC BY 2.0 |
-| breakfast | detail 2× (0.70) | detail 1.4× (0.62) | texture 23, fill 1.00, lines | [photo](http://farm3.staticflickr.com/2813/8751013631_0001c7d99c_z.jpg), CC BY 2.0 |
-| cake | detail 1× (0.72) | detail 1.4× (0.70) | texture 23, fill 0.86, lines, tone, layers | [photo](http://farm6.staticflickr.com/5327/8834178988_33ecf210db_z.jpg), CC BY 2.0 |
+| breakfast | detail 2× (0.70) | detail 1.4× (0.61) | texture 23, fill 1.00, lines | [photo](http://farm3.staticflickr.com/2813/8751013631_0001c7d99c_z.jpg), CC BY 2.0 |
+| cake | detail 1× (0.72) | detail 1× (0.65) | texture 17, fill 1.00, lines, layers | [photo](http://farm6.staticflickr.com/5327/8834178988_33ecf210db_z.jpg), CC BY 2.0 |
 | cat | subject 1× (0.96) | subject 1.4× (1.00) | fill 0.38, setting, lines, tone, layers | [photo](http://farm9.staticflickr.com/8068/8152724397_82f0c4fc97_z.jpg), CC BY-SA 2.0 |
 | child | light 2× (0.80) | wide 0.5× (1.03) | fill 0.32, with object, whole body, setting, lines, tone, layers | [photo](http://farm3.staticflickr.com/2766/4064852845_9f88b567a8_z.jpg), CC BY-SA 2.0 |
 | desk | detail 2× (0.70) | wide 0.5× (0.80) | fill 0.40, setting, lines, tone, layers | [photo](http://farm2.staticflickr.com/1052/1338060761_ababfaeb9b_z.jpg), CC BY-SA 2.0 |
 | dog | light 2× (0.60) | wide 0.5× (0.82) | fill 0.52, stray person at edge, setting, lines, tone | [photo](http://farm1.staticflickr.com/92/260183330_494bd996d8_z.jpg), CC BY 2.0 |
 | elderly | subject 1× (0.87) | subject 1× (0.96) | fill 0.31, setting, lines | [photo](http://farm4.staticflickr.com/3300/3512771461_b79b84be7d_z.jpg), CC BY 2.0 |
-| family | subject 4× (0.82) | subject 3× (0.92) | cut 0.32, fill 0.53, lines, tone, layers | [photo](http://farm4.staticflickr.com/3712/9631334222_f91803a60d_z.jpg), CC BY-SA 2.0 |
-| food | detail 1× (0.66) | detail 1.4× (0.74) | texture 25, fill 0.95, setting, lines, tone, layers | [photo](http://farm6.staticflickr.com/5021/5560942229_40538af5b5_z.jpg), CC BY 2.0 |
+| family | subject 4× (0.82) | wide 0.5× (1.01) | fill 0.14, with object, setting, lines, tone, layers | [photo](http://farm4.staticflickr.com/3712/9631334222_f91803a60d_z.jpg), CC BY-SA 2.0 |
+| food | detail 1× (0.66) | detail 1× (0.71) | texture 22, fill 0.95, lines, tone, layers | [photo](http://farm6.staticflickr.com/5021/5560942229_40538af5b5_z.jpg), CC BY 2.0 |
 | kitchen | subject 1× (0.87) | subject 1× (0.89) | cut 0.39, eyes low, fill 0.78, lines, tone, layers | [photo](http://farm4.staticflickr.com/3422/3941022247_9b39c55b5a_z.jpg), CC BY-SA 2.0 |
 | livingroom | light 2× (0.70) | wide 0.5× (0.76) | fill 0.35, setting, tone, layers | [photo](http://farm9.staticflickr.com/8321/7918999676_9a3971bdcf_z.jpg), CC BY 2.0 |
 | man | detail 1× (0.73) | subject 1.4× (0.89) | cut 0.35, fill 0.80, lines, tone, layers | [photo](http://farm3.staticflickr.com/2021/2521020235_f252d7108f_z.jpg), CC BY 2.0 |

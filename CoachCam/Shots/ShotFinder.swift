@@ -148,7 +148,7 @@ enum ShotFinder {
         let inter = box.intersection(frame)
         let inside = inter.isNull ? 0 : inter.area / max(box.area, 1e-6)
         if inside < 0.1 { return .out }
-        if !inter.isNull, inter.area / max(frame.area, 1e-6) > 0.82, inside < 0.75 { return .closeUp }
+        if !inter.isNull, inter.area / max(frame.area, 1e-6) > 0.82, inside < 0.8 { return .closeUp }
         // A side of the box outside the frame counts only where the frame could have included it.
         let m: CGFloat = 0.004
         var cutSides = 0
@@ -223,8 +223,14 @@ enum ShotFinder {
                     // (An animal is never the setting: half a dog is a cut dog.)
                     // (But the main thing in the view is never "the setting": half a bed is a cut bed.)
                     let mainOfView = subjects.max { importance($0) < importance($1) }?.id == s.id
+                    // Part of something bigger in view (the egg on the plate): a close-up of the plate
+                    // may crop it.
+                    let partOf = subjects.contains { o in o.id != s.id && o.box.area > s.box.area * 1.5
+                        && inside(s.box, o.box.insetBy(dx: -0.02, dy: -0.02)) }
                     if s.kind == .object, !mainOfView, s.box.width > frame.width * 1.05 || s.box.height > frame.height * 1.05 {
                         penalty += 0.06
+                    } else if s.kind == .object, partOf {
+                        penalty += 0.05
                     } else {
                         let big = s.box.area >= (subjects.map(\.box.area).max() ?? 0) * 0.35
                         penalty += (big ? 0.3 : 0.1) + share * 0.3
@@ -254,6 +260,13 @@ enum ShotFinder {
                 texture = d
                 if d < 6 { penalty += 0.2; notes.append("no texture") }
                 else { score0 += min(0.12, max(0, (d - 10) / 25 * 0.12)); notes.append(String(format: "texture %.0f", d)) }
+                // Only a close-up of its heart (the cake, not the topper beside it) can come first.
+                if !frame.insetBy(dx: -0.001, dy: -0.001).contains(CGPoint(x: main.box.midX, y: main.box.midY)) {
+                    notes.append("off its middle")
+                }
+                // (And the nearer its centre, the better.)
+                let gap = Double(hypot(frame.midX - main.box.midX, frame.midY - main.box.midY))
+                penalty += 0.04 * min(1, gap / max(Double(hypot(main.box.width, main.box.height)) / 2, 0.01))
             }
         } else if widest, abs(frame.midX - 0.5) < 0.02, abs(frame.midY - 0.5) < 0.02 {
             kind = .wide
@@ -347,6 +360,7 @@ enum ShotFinder {
         }
         // Lenses: the ultra-wide is softer at the edges; long digital zoom is softer.
         if lens < 0.99 { penalty += 0.04 }
+        if lens < 0.99, closeUp { penalty += 0.04 }   // A close-up wants a longer lens.
         if lens > 2.01 { penalty += 0.04 * Double(log2(lens / 2)) }
         // Never the ultra-wide for a close face.
         // (Unless it's too close for anything else: a baby filling the view, two people at a table.)
@@ -465,6 +479,11 @@ enum ShotFinder {
         if let face, face.minX < frame.minX - 0.002 || face.maxX > frame.maxX + 0.002 { return nil }
         if let face, face.height > side * 0.6 { return nil }
         var penalty = 0.0
+        // Sides cut with no face to go by: most of them has to be in, not a strip of a sleeve.
+        if face == nil {
+            let inter = s.box.intersection(frame)
+            if inter.isNull || inter.width < s.box.width * 0.6 { return nil }
+        }
         let bodyHeight = max(s.box.maxY - top, (face?.height ?? 0) * 7.2)
         let room = (top - frame.minY) / side
         let sidesCut = (s.box.minX < frame.minX - 0.004 && frame.minX > 0.002) || (s.box.maxX > frame.maxX + 0.004 && frame.maxX < 0.998)
@@ -613,12 +632,13 @@ enum ShotFinder {
         func closeMargin(_ o: ShotOption) -> Double {
             guard let s = input?.subjects.first(where: { $0.id == o.subjectID }) else { return closeUpMarginBig }
             // (Food, flowers, a cake: things full of fine detail. A blanket or a dog: big margin.)
-            return s.kind == .object && o.texture >= 22 ? Self.closeUpMargin : closeUpMarginBig
+            // (Or the view is already of that one thing, like a cake filling it.)
+            return s.kind == .object && (o.texture >= 22 || s.box.area >= 0.6) ? Self.closeUpMargin : closeUpMarginBig
         }
         var notLight = all.filter { $0.kind != .light }
         let withThem = notLight.filter { $0.subjectID.map(closePeople.contains) ?? false }
         if !withThem.isEmpty { notLight = withThem }
-        let clean = notLight.filter { !$0.notes.contains("cuts ") }
+        let clean = notLight.filter { !$0.notes.contains("cuts ") && !$0.notes.contains("off its middle") }
         let pool = !clean.isEmpty ? clean : (!notLight.isEmpty ? notLight : all)
         guard let top = pool.max(by: { firstScore($0) < firstScore($1) }), top.score >= 0.3 else { return [] }
         var picked = [top]
