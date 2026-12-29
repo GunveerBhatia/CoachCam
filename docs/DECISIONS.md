@@ -87,3 +87,13 @@ The owner is asleep and asked not to be asked. Each entry: what, why, simplest o
 - **Scribbles** are zig-zag hatching over the core of each edit's real mask (where it's at
   full strength), drawn one by one with the photo changing as each lands (~5 s; tap to skip).
   "Show the edit" off, or Reduce Motion on, skips the show. Tap an area to turn its edit off.
+
+## Reviews (Steps 1–3)
+
+- All four roles first rejected; every blocking item was fixed (see docs/team/discussion.md,
+  "Overnight review" and "re-review"). Kept on purpose against review notes: the Darkroom
+  labels use the owner's prototype format ("− Highlights", "+ Glow", "+ Light", "− Shadows",
+  "+ Clarity", "− Exposure"; body lift "+ Exposure"), and "Share log" stays in the drawer,
+  because the owner's brief asks for both.
+- **Step 4 (Pass the phone) not built.** The brief says only if Steps 1–3 are solid; they are
+  untested on a phone, so the time went into reviews, tests and screenshots instead.
