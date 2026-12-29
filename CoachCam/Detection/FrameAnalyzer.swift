@@ -204,8 +204,8 @@ final class FrameAnalyzer {
                 guard !box.isNull, box.width > 0, box.height > 0 else { continue }
                 let around = box.insetBy(dx: -box.width * 0.35, dy: -box.height * 0.35)
                     .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-                let inner = luma.mean(inSensorRect: geometry.sensorRect(fromUpright: box))
-                let outer = luma.mean(inSensorRect: geometry.sensorRect(fromUpright: around))
+                let inner = luma.mean(inSensorRect: sensorRect(box, geometry))
+                let outer = luma.mean(inSensorRect: sensorRect(around, geometry))
                 let ringArea = Double(around.area - box.area)
                 if ringArea > 1e-5 {
                     let ring = (outer * Double(around.area) - inner * Double(box.area)) / ringArea
