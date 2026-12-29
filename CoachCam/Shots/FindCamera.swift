@@ -102,7 +102,7 @@ final class FindCamera: ObservableObject {
     private var sweep: Sweep?
     private var sweepCount = 0
     /// Give up on one shot of the set after this long without lining up.
-    static let sweepShotTimeout = 8.0
+    nonisolated static let sweepShotTimeout = 8.0
 
     /// Coaching on (Options drawer): the model's tips and the guide's words. Off = short words only.
     var coaching = true

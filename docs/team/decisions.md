@@ -90,3 +90,6 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
 - Build A — Everyday user: APPROVE (relayed).
 - Build A — Designer: REJECT (relayed): shutter off-centre, zoomed pan flips page, tip truncates, library haptic.
 - Build A — lead: all blockers above fixed in the next push; re-review requested before the owner gets it.
+- Build A picker: Everyday user APPROVE (round 5). Photographer's remaining rows (hurried
+  breakfast-br/tl, man-br) overruled per the brief (Everyday user wins disagreements); kept as
+  known limits in the release note.

@@ -12,6 +12,7 @@ final class LibraryLoader: ObservableObject {
     @Published private(set) var alive: Set<String> = []
     private var thumbs: [String: UIImage] = [:]
     private var assets: [String: PHAsset] = [:]
+    private var missing: Set<String> = []
     let store: PhotoStore
 
     init(store: PhotoStore) {
@@ -37,8 +38,9 @@ final class LibraryLoader: ObservableObject {
     private func asset(_ e: LibraryIndex.Entry) -> PHAsset? {
         guard access == .full || access == .limited, let id = e.assetID else { return nil }
         if let a = assets[id] { return a }
+        if missing.contains(id) { return nil }   // Looked up once already: gone or not shared.
         let a = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
-        assets[id] = a
+        if let a { assets[id] = a } else { missing.insert(id) }
         return a
     }
 

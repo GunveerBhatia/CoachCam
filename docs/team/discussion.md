@@ -496,3 +496,42 @@ ink; cap bottom-bar text size.
   Photos lookups cached, model deadline checked by the clock, unreadable library file kept aside.
   Tests: hand-shake test now shakes from the start with an uncapped turn over 20 seeds; "never
   stops moving" angle test; late-answer test; light-source and pet-fragment photo tests.
+
+### Correction (iOS developer)
+- The line above saying "flip cancels the pending set" was not true when written (the tester
+  caught it). It is now: `cameraChanged()` calls `cancelPendingSet(reason: "camera switched")`
+  and clears the chosen subject (commit "Build A picker: whole view only when clearly best…").
+
+### Picker sheets, rounds 3–5 (relayed)
+- Everyday user: round 3 REJECT (family, cake, beach, breakfast-br/tl, desk-br/tl); round 4
+  REJECT (cake, beach); round 5 APPROVE. Known weak rows: cat-br/tl hurried (cat smaller than
+  build 53's 2×), dog-br hurried (bad in both builds), cake only just fixed.
+- Photographer: round 4 REJECT (beach ×3, breakfast-br/tl, man-br, cake). Beach and cake changed
+  since; breakfast-br/tl and man-br are hurried (mirror-padded) rows the Everyday user calls minor.
+  Per the brief the Everyday user wins disagreements; these stay listed as known limits.
+
+## Build A — Tester re-check (e088742, read by code)
+
+**APPROVE, once CI run 62 is green.** Runs 58–59 were red and 60–61 were cancelled, so no green
+build of this code exists yet. The owner gets nothing until run 62 passes build and tests.
+
+My items:
+1. `available()` also accepts `asset(e) != nil` (LibraryView.swift:48). Fixed.
+2. `cameraChanged()` cancels a pending set and clears `chosen` (FindCamera.swift:223-224). Fixed.
+3. A tapped thing that wasn't detected: the detail step uses the centred half at 2× (FindCamera.swift:422-425). Fixed. On the front camera (max 1.5×) it falls back to the planner's frame. That's fine.
+4. `deleteCurrent()` checks again on confirm (LibraryView.swift:366). `flush` skips photos deleted mid-loop (PhotoStore.swift:330). Fixed.
+5. Timeouts are 8 s for the first try, then 4 s (FindCamera.swift:93), used at every timeout site. Fixed.
+6. The dead branch in `LookSession.ready` is gone (LookSession.swift:99-104). Fixed. `time` is now unused.
+8. The false "flip cancels" claim is corrected under the iOS developer's section. Fixed. It isn't committed yet.
+
+Picker and tests: I found no divide by zero (every ratio has a `max(…, 1e-6/0.01)` guard). I found no unwrap of an empty array. All fixtures are P5, have boxes and a source, and have no duplicate resource names. The README clash that broke run 59 is gone.
+
+Known limits (not blocking):
+- `asset()` stores `nil` into the dictionary, which removes the key. So a Photos item that's gone or unreadable under limited access gets fetched again on every render (LibraryView.swift:40). Fix: cache misses in a separate `Set`.
+- FindCamera.swift:93 reads a main-actor static from a nonisolated struct. That's a warning now and an error in Swift 6. Fix: `nonisolated static let sweepShotTimeout`.
+- `choose` adds the strong close-up without the `same()` check. If the top pick is itself a close-up, two near-identical options can show (ShotFinder.swift:651-655). Fix: add `!same(top, $0)`.
+- Face tests use exact `CGRect.contains`. A frame ending at 0.999 next to a face touching the edge of the view (messy_cake_cut) would fail by rounding. Only CI shows whether this happens.
+
+**Challenge, iOS developer:** three pushes in a row were never tested by CI (red, cancelled, cancelled), and the decisions log already lists approvals. Write "build N green" in decisions.md before any approval counts.
+
+**Only a real iPhone proves:** that the 0.7× crop of the ultra-wide looks sharp enough; that the 8 s/4 s timing feels right in the hand; that flipping during "it starts by itself" leaves no stray haptic or slot animation; and that the library is fast with limited Photos access.

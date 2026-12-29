@@ -650,7 +650,8 @@ enum ShotFinder {
         var picked = [top]
         var rest = all.filter { $0 != top }
         // A strong close-up is always on offer as another option.
-        if let close = rest.filter({ $0.kind == .detail && $0.score >= max(0.45, top.score * 0.6) }).max(by: { $0.score < $1.score }) {
+        if let close = rest.filter({ $0.kind == .detail && $0.score >= max(0.45, top.score * 0.6) && !same($0, top) })
+            .max(by: { $0.score < $1.score }) {
             picked.append(close)
             rest.removeAll { $0 == close }
         }
