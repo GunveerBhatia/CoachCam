@@ -142,7 +142,8 @@ jobs:
             -destination "id=$UDID" \
             -derivedDataPath build-tests \
             CODE_SIGNING_ALLOWED=NO \
-            build-for-testing 2>&1 | tail -5
+            build-for-testing > build-tests.log 2>&1 || { grep -E "error:" build-tests.log | sort -u | head -60; tail -20 build-tests.log; exit 1; }
+          tail -5 build-tests.log
           APP=$(find build-tests/Build/Products -maxdepth 2 -name CoachCam.app -path "*iphonesimulator*" | head -1)
           echo "Installing $APP"
           xcrun simctl install "$UDID" "$APP"

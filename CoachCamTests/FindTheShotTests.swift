@@ -169,8 +169,13 @@ final class SceneMatcherTests: XCTestCase {
                               width: goal.size / w, height: goal.size / w)
             }
             let n = 20
-            let zooms = (0...n).map { 1.5 * (1 + CGFloat($0) / CGFloat(n) * 1.6) }
-            let centres = (0...n).map { (0.5 + 0.1 * CGFloat($0) / CGFloat(n), 0.5 - 0.05 * CGFloat($0) / CGFloat(n)) }
+            var zooms: [CGFloat] = []
+            var centres: [(CGFloat, CGFloat)] = []
+            for k in 0...n {
+                let t = CGFloat(k) / CGFloat(n)
+                zooms.append(1.5 * (1 + t * 1.6))
+                centres.append((0.5 + 0.1 * t, 0.5 - 0.05 * t))
+            }
             var place = HeldPlace(rect: truth(cx: 0.5, cy: 0.5, zoom: zooms[0]), lens: 4,
                                   image: Fixture.view(of: still, cx: 0.5, cy: 0.5, zoom: zooms[0]), zoom: zooms[0], time: 0)
             var worst: CGFloat = 0
