@@ -116,3 +116,13 @@ The owner is asleep and asked not to be asked. Each entry: what, why, simplest o
   stop. Tide stays −0.25 rather than the suggested −0.10: at −0.10, Clean and Tide fall under the
   ΔE 3 test on a portrait (they measured 1.74 apart with no brightness gap). The test now logs
   every pair's ΔE (LOOK-DELTA-E) for later tuning.
+- **iOS 27 SDK (29 Dec):** a CI probe found Xcode 27.0, 27.1, 27.2 and a 27.3 release candidate
+  on the `xcode-27` runner (macOS 27), each with its iOS SDK. Xcode 26.x is on macos-26/macos-15.
+  The build now runs on `xcode-27` with Xcode 27.2 (stable, not a beta), so no separate branch.
+  The iOS 27 FoundationModels interface has `Attachment(CGImage)` as part of a prompt, so the
+  on-device model now gets the real camera view with the candidate frames drawn and numbered.
+  On iOS 26, or if the model refuses the image, it falls back to the words-only prompt.
+- **Model pick vs rules:** the rules' best frame shows at once. The model can only move another
+  frame to first place within the same still moment it was asked in (never after you move),
+  within 6 s, and only before you pick. Each answer logs a PICK line: the rules' pick, the
+  model's pick, label, tip, model time, whether it saw the image, and which pick was used.

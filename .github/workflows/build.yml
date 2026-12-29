@@ -79,7 +79,7 @@ jobs:
             "$M1_TAG_SHA"
 
   build:
-    runs-on: macos-15   # macos-latest (macos-26) had no free runners for hours on 29 Dec; see docs/DECISIONS.md
+    runs-on: xcode-27   # Xcode 27.x with the iOS 27 SDK (the model's image input); see docs/DECISIONS.md
     timeout-minutes: 40
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -88,10 +88,11 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v4
 
-      - name: Select newest stable Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
+      - name: Select Xcode 27.2 (stable, iOS 27.2 SDK)
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i ios
 
       - name: Install XcodeGen
         run: brew install xcodegen

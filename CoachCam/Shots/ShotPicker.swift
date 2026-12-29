@@ -157,9 +157,13 @@ final class OnDeviceShotPicker: ShotPicker {
             if let image = facts.image, OnDeviceImagePrompt.supported {
                 let question = words + "\nThe numbers above match the numbered boxes in the picture. "
                     + "Which number is the best photo? Reply on one line: number | label | tip"
-                if let text = try await OnDeviceImagePrompt.respond(instructions: Self.instructions, text: question, image: image) {
-                    lastUsedImage = true
-                    return PickerText.parse(text, count: facts.options.count)
+                do {
+                    if let text = try await OnDeviceImagePrompt.respond(instructions: Self.instructions, text: question, image: image) {
+                        lastUsedImage = true
+                        return PickerText.parse(text, count: facts.options.count)
+                    }
+                } catch {
+                    Log.warn("On-device picker didn't take the image (\(error.localizedDescription)); asking in words")
                 }
             }
             let session = LanguageModelSession(instructions: Self.wordsOnlyInstructions)
