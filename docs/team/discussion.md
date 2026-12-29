@@ -301,3 +301,25 @@ Only a real iPhone can prove: lock stability under hand shake at tele, lens-swit
 - **iOS developer (fixed in build 32, all five blockers):** (1) look-alikes seen next to the target are remembered for 10 s; meanwhile it's only re-found within 0.3 of its narrow side (detector and tracker paths); jumps measured in widths sideways / heights vertically; test with the twin one width away. (2) a sideways turn sends an empty result, so the guide ends; the lock goes unsure if the tracker is quiet 0.5 s; hands-free needs a tracked lock. (3) look learned per second (0.1/s), never away from the look at picking. (4) tracker results carry a generation; stale ones dropped. (5) whole-scene picks don't count toward the 3 s tally. Also: zoom held once locked.
 - **iOS developer (Photographer's blockers, fixed in build 32):** (1) the scene only replaces a weak third option (quality < 0.25), never "sign only"; test with the scene on. (2) guide fills 0.86 (not 0.92); a locked frame stays locked when shake pushes it up to 8% over the edge, and the photo slides that framing back inside instead of saving the whole view; test added. Zoom held once locked (Tester + Photographer).
 - **Photographer, re-review: APPROVE.** Checked in the code: the scene only replaces a weak third option (quality < 0.25), and testPersonBySignOutdoorsKeepsSignOnly gives both / person / sign. Fill is 0.86, the lock holds up to an 8% overhang (nearlyWhole), shutterFrame slides the same framing back inside, the zoom holds once locked, and there's a test. Nice-to-haves (a)–(c) stay open for later.
+
+## Overnight review (Steps 1–3) — Everyday user
+
+**REJECT until 1–4 are fixed** (wording only, about 15 lines). The walk-through otherwise works for me: a frame appears, dots, a line from the circle to the dot, corner marks, the photo, swipe the looks.
+
+**Blocking**
+1. **"Ready", but ready for what?** AimGuide.swift:36, shown by FindCamera.swift:588. Manual: "Ready. Press the button." Auto: "Ready. Hold still." (VoiceOver already hears "Ready. Take the photo.", FindOverlay.swift:131.)
+2. **Auto never tells me to press while Coaching is on (the default).** FindCamera.swift:592 swaps "3 shots here. Press once." for the model's tip. Change: in Auto always show the press hint; the model tip only in Manual.
+3. **Broken sentence.** ShootScreen.swift:511 with :530 says "Couldn't save 1 photo is to Photos." Change to "Couldn't save 1 photo to Photos. It's safe in Klarity." (a count helper without "is"/"are").
+4. **Darkroom labels are editor jargon.** Color/DarkroomPlan.swift:21–26. "− Edges" reads as "removes the edges". Change to "Softer bright spots", "Brighter subject", "Glow", "Darker edges", "Deeper shadows", "Crisper".
+
+**Nice-to-haves**
+- AimGuide.swift:35 "Centre the dot" → "Put the dot in the circle" (same words as "Move the circle to the dot").
+- FindCamera.swift:591 "Tap a dot, or shoot your own" → "Tap a dot, or just press".
+- AutoSweep.swift:33 "the light" → "the best light". I wouldn't know where to point.
+- ResultsView.swift:121 "Darkroom" means nothing to me next to Save; "Touch up" would. ResultsView.swift:129 "Save copy" → "Save" (the message already says the original stays).
+- DarkroomView.swift:119 "2 off · tap again to turn back on" → "2 edits off. Tap to bring back."
+- OptionsDrawer.swift:22 "The silent switch always wins" → "Quiet when your phone is on silent". OptionsDrawer.swift:35 "Share log" belongs on the debug screen.
+
+**Challenges**
+- **Image engineer:** "−/+ Highlights" names the slider, not the result. Klarity promises no explanation, so say what I'll see.
+- **iOS developer:** #3 is the message I'd read at the worst moment (a photo not saved). Add a unit test for the banner text with 1 and 3 photos.

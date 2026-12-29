@@ -41,3 +41,49 @@ The owner is asleep and asked not to be asked. Each entry: what, why, simplest o
   (labels/tips). An online model could be added later behind the same protocol.
 - **What fills the screen is the photo:** the shutter saves the full photo at the current
   zoom. No crop, no framed copy.
+- **Image matching tested on real video:** two CC0 clips from archive.org (a handheld daylight
+  pan; a handheld night street scene with a statue), 31 frames each at 96 × 128, plus one
+  288 × 384 still of each for a simulated pan + zoom. Sources and licenses in
+  `CoachCamTests/Fixtures/README.md`. The night clip starts 5 frames in (the first frames are
+  a cross-fade between shots). Python prototype before the Swift tests: round trip (forward
+  then backward through 2 s) came back within 10% of the target size in 8 of 9 places on both
+  clips; the pan + zoom simulation stayed within 2% of the target size.
+
+## Step 2: Auto
+
+- **One press, one set.** In Auto, if the camera has found shots, the shutter starts a set:
+  the best wide, subject, detail and light shot (in that order), or fewer when there are fewer
+  kinds; with fewer than 3 it adds a second subject. Press again to stop. If nothing has been
+  found yet, the shutter just takes a photo (it always works).
+- **It shoots by itself only in Auto, only when Ready and steady** (below 0.15 rad/s for
+  0.3 s). A shot it can't line up in 8 s is skipped. Between shots it zooms back out, waits
+  0.9 s, then points to the next.
+- **Save only the best** (off by default): the set's photos are kept in the app until the set
+  ends, then only the highest-scored one goes to Photos; the others are deleted from the app.
+  If a capture fails, the set still finishes; if only one photo arrived, it's kept. Held-back
+  photos are not remembered across a restart, so after a crash every kept photo goes to Photos
+  (never lose a photo).
+- **Auto is the default** (as in the prototype). Manual is one tap away under the tip line.
+
+## Step 3: Looks and Darkroom
+
+- **Eight looks** (the owner's prototype names): Clean, Ember, Velvet, Dusk, Linen, Noir,
+  Tide, Bloom. Each starts from the same fix (exposure toward a natural middle, at most
+  ±0.5 stops; calm clipped highlights; open crushed shadows), then adds its character.
+- **Natural by construction:** contrast is a tone curve with fixed ends (never crushes black
+  or clips white); warmth is a small red/blue balance; with skin in the photo the colour moves
+  are capped (warmth ≤ 0.03, vibrance ≤ 0.15, no saturation boost). Tests render every look on
+  five skin tones and check the skin hue moves less than 9° and blacks aren't crushed.
+- **Best fit first** from simple photo stats (dark → Dusk early, colourless → Noir first).
+  Strength starts at 80%. Swipe the photo or tap a look; hold the photo for the original.
+- **Saving an edit adds a copy** (JPEG, full size) through PhotoStore. The original was
+  already saved untouched. The copy has no location or camera metadata (simplest; noted).
+- **Darkroom:** finds the light (centroid of the brightest 4%), a bright spot near clipping,
+  the subject (Vision attention saliency, else faces), a darker foreground band. Plans 3–5
+  soft elliptical edits, each under 0.65 stops. Four styles (natural, glowing, moody, airy)
+  so Refresh is clearly different; earlier plans stay in the dots. A check simulates the plan
+  on a small copy and pulls back anything that crushes blacks, blows highlights or moves skin
+  hue more than 2°.
+- **Scribbles** are zig-zag hatching over the core of each edit's real mask (where it's at
+  full strength), drawn one by one with the photo changing as each lands (~5 s; tap to skip).
+  "Show the edit" off, or Reduce Motion on, skips the show. Tap an area to turn its edit off.
