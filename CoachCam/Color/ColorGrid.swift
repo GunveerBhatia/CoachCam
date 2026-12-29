@@ -48,11 +48,15 @@ struct ColorGrid: Equatable {
     /// From a picture (drawn small; sRGB).
     static func from(_ image: CGImage, width: Int = 48, height: Int = 64) -> ColorGrid? {
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                  space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-        ctx.interpolationQuality = .medium
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let drawn: Bool = bytes.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
         var r = [Float](), g = [Float](), b = [Float]()
         r.reserveCapacity(width * height); g.reserveCapacity(width * height); b.reserveCapacity(width * height)
         // CGContext rows start at the top in memory.

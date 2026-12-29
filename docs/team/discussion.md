@@ -374,3 +374,14 @@ Nice-to-haves
 Nice-to-haves: the light frame needs detail over 10 and a mean under 230 (no blank sky). Calm highlights with a tone curve, not exposure, so there are no grey ovals. Cap overlapping edits at 0.7 stops per pixel.
 **Image engineer:** you missed the linear-light problem in 1. Check every bias and curve.
 Only an iPhone can show: skin on deep, medium and light skin, HDR highlights, and blink timing.
+
+## Overnight re-review (Steps 1–3)
+
+Read 469e500, 50d32d8, c96c551, f416f0e. No compile error spotted by reading.
+
+- Everyday user: APPROVE (Ready says what next; Auto always says press; banner sentence fixed; "− Exposure" kept in the owner's format).
+- Tester: APPROVE (hold-back before any await; unwritten shot calls `failed` and finishes the set; drawer scrolls with `.large`). Fix soon: Sharpness.measure (AutoSweep.swift:123) passes `&px` to CGContext, a dangling pointer (UB). Wrap the context and draw in `px.withUnsafeMutableBytes`.
+- Designer: REJECT — DarkroomView.swift:62 `.accessibilityElement(children: .contain)` makes a container, and VoiceOver likely can't reach custom actions on a container, so "Show original" and "Turn off …" may be unreachable. Use `.combine`, then check with Accessibility Inspector on CI screenshots or the phone.
+- Photographer: REJECT — blocker 2's test is missing. No test proves the looks differ by mean ΔE 3 or more per pair on a portrait grid, and the skin warmth clamp (Looks.swift:104) still squeezes them. Add the test to LooksAndDarkroomTests.swift.
+
+New, not blocking: a face plus body gives two "+ Light" labels and two same-named VoiceOver actions (DarkroomPlan.swift:127–129). Name the second one "+ Light (body)" or merge the two.

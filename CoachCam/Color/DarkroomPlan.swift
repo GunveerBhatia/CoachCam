@@ -3,7 +3,7 @@ import Foundation
 
 /// One local edit: a soft area of the photo made a little brighter, darker or warmer.
 struct AreaEdit: Equatable, Identifiable {
-    enum Kind: String { case calmHighlights, liftSubject, glow, deepenEdges, deepenShadows, clarity }
+    enum Kind: String { case calmHighlights, liftSubject, liftBody, glow, deepenEdges, deepenShadows, clarity }
 
     var id: Int
     var kind: Kind
@@ -20,6 +20,7 @@ struct AreaEdit: Equatable, Identifiable {
         switch kind {
         case .calmHighlights: return "− Highlights"
         case .liftSubject: return "+ Light"
+        case .liftBody: return "+ Exposure"
         case .glow: return "+ Glow"
         case .deepenEdges: return "− Exposure"
         case .deepenShadows: return "− Shadows"
@@ -126,7 +127,7 @@ enum DarkroomPlan {
             // The face gets the light; the body a little.
             add(.liftSubject, face.insetBy(dx: -face.width * 0.8, dy: -face.height * 0.8), 0.3 * w.lift)
             if let subject = scene.subject, subject.height > face.height * 2.5 {
-                add(.liftSubject, subject.insetBy(dx: -subject.width * 0.1, dy: -subject.height * 0.05), 0.15 * w.lift)
+                add(.liftBody, subject.insetBy(dx: -subject.width * 0.1, dy: -subject.height * 0.05), 0.15 * w.lift)
             }
         } else if let subject = scene.subject, w.lift > 0 {
             add(.liftSubject, subject.insetBy(dx: -subject.width * 0.15, dy: -subject.height * 0.1), 0.32 * w.lift)

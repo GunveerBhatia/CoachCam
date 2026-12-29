@@ -77,3 +77,4 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
   to it, a subject that moves while hidden stays lost until you tap again (safe by design).
 - **Build 40 sent to the owner** (pick › guide › lock): green, 146 of 147 tests passed, 1 skipped
   as UNVERIFIED (Photos framed save, needs a real iPhone). Tracking proven in simulation only.
+- **Steps 1–3 overnight review:** Everyday user APPROVE · Tester APPROVE · Designer REJECT (Darkroom VoiceOver actions on a `.contain` container, DarkroomView.swift:62) · Photographer REJECT (no ΔE look-difference test).

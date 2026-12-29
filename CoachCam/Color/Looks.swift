@@ -101,7 +101,7 @@ enum LookRecipe {
         }
         if skin {
             // Skin stays its own colour: small colour shifts, no saturation boost.
-            p.warmth = max(-0.02, min(0.03, p.warmth))
+            p.warmth = max(-0.03, min(0.045, p.warmth))
             p.tint = max(-0.008, min(0.012, p.tint))
             p.vibrance = min(p.vibrance, 0.3)   // Core Image's vibrance already spares skin.
             p.saturation = min(max(p.saturation, 0.9), 1.0)

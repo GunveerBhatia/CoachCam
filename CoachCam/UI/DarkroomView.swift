@@ -59,7 +59,7 @@ struct DarkroomView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { p in tapped(p, fit: fit) }
                 .onLongPressGesture(minimumDuration: 0.2, maximumDistance: 30, pressing: { holding = $0 }, perform: {})
-                .accessibilityElement(children: .contain)
+                .accessibilityElement(children: .combine)
                 .accessibilityActions {
                     Button(holding ? "Show the edit" : "Show original") { holding.toggle() }
                     ForEach(session.currentPlan) { e in

@@ -67,7 +67,7 @@ final class LookTests: XCTestCase {
     func testSkinIsProtected() {
         for look in Look.allCases {
             let p = LookRecipe.params(look, for: PhotoStats(testPhoto(skin: skinTones[3])))
-            XCTAssertLessThanOrEqual(abs(p.warmth), 0.03, "\(look)")
+            XCTAssertLessThanOrEqual(abs(p.warmth), 0.045, "\(look)")
             XCTAssertLessThanOrEqual(p.vibrance, 0.3, "\(look)")
         }
     }
@@ -96,6 +96,31 @@ final class LookTests: XCTestCase {
                 let i = 41 * 96 + 43   // Inside the face.
                 XCTAssertEqual(hue(after, i), hue(grid, i), accuracy: 9, "\(look) moved skin \(tone)")
                 XCTAssertLessThanOrEqual(PhotoStats(after).crushed, before.crushed + 0.03, "\(look) crushed the blacks")
+            }
+        }
+    }
+}
+
+final class LookDifferenceTests: XCTestCase {
+    /// On a portrait, every two looks differ by a mean colour difference (ΔE) of at least 3,
+    /// so swiping always shows a visible change.
+    func testEveryTwoLooksAreVisiblyDifferent() throws {
+        let grid = testPhoto(skin: skinTones[2], width: 96, height: 128)
+        let image = try XCTUnwrap(ciImage(grid))
+        let stats = PhotoStats(grid)
+        var rendered: [Look: ColorGrid] = [:]
+        for look in Look.allCases {
+            let p = LookRecipe.params(look, for: stats).scaled(0.8)
+            let out = try XCTUnwrap(PhotoRenderer.cgImage(PhotoRenderer.apply(p, to: image)))
+            rendered[look] = try XCTUnwrap(ColorGrid.from(out, width: 96, height: 128))
+        }
+        let looks = Look.allCases
+        for i in 0..<looks.count {
+            for j in (i + 1)..<looks.count {
+                let a = rendered[looks[i]]!, b = rendered[looks[j]]!
+                var total = 0.0
+                for k in 0..<a.count { total += deltaE(lab(a, k), lab(b, k)) }
+                XCTAssertGreaterThanOrEqual(total / Double(a.count), 3, "\(looks[i]) vs \(looks[j])")
             }
         }
     }
@@ -143,7 +168,7 @@ final class DarkroomTests: XCTestCase {
         for e in edits {
             switch e.kind {
             case .calmHighlights, .deepenEdges, .deepenShadows: XCTAssertLessThan(e.stops, 0, e.label)
-            case .liftSubject, .glow: XCTAssertGreaterThan(e.stops, 0, e.label)
+            case .liftSubject, .liftBody, .glow: XCTAssertGreaterThan(e.stops, 0, e.label)
             case .clarity: XCTAssertGreaterThan(e.clarity, 0)
             }
             XCTAssertTrue(e.label.hasPrefix(e.stops < 0 ? "−" : "+"), e.label)
@@ -227,4 +252,19 @@ func hue(_ g: ColorGrid, _ i: Int) -> Double {
     if mx == r { return 60 * ((gg - b) / (mx - mn)) }
     if mx == gg { return 60 * (2 + (b - r) / (mx - mn)) }
     return 60 * (4 + (r - gg) / (mx - mn))
+}
+
+/// sRGB (0–1) to CIELAB (D65).
+func lab(_ g: ColorGrid, _ i: Int) -> (Double, Double, Double) {
+    func lin(_ c: Float) -> Double { let v = Double(c); return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+    let r = lin(g.r[i]), gg = lin(g.g[i]), b = lin(g.b[i])
+    let x = (0.4124 * r + 0.3576 * gg + 0.1805 * b) / 0.95047
+    let y = 0.2126 * r + 0.7152 * gg + 0.0722 * b
+    let z = (0.0193 * r + 0.1192 * gg + 0.9505 * b) / 1.08883
+    func f(_ t: Double) -> Double { t > 0.008856 ? pow(t, 1.0 / 3) : 7.787 * t + 16.0 / 116 }
+    return (116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z)))
+}
+
+func deltaE(_ a: (Double, Double, Double), _ b: (Double, Double, Double)) -> Double {
+    ((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1) + (a.2 - b.2) * (a.2 - b.2)).squareRoot()
 }
