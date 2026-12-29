@@ -2,12 +2,12 @@
 
 ## 1. Install this build
 
-**Build BUILD_N**: https://github.com/GunveerBhatia/CoachCam/releases/download/build-BUILD_N/CoachCam.ipa
+**Build 53**: https://github.com/GunveerBhatia/CoachCam/releases/download/build-53/CoachCam.ipa
 (iloader → Import IPA. Settings → Build shows the number.)
 
 ## 2. What's in it
 
-**Works in the build (CI green, unit tests pass; not yet tried on a phone):**
+**Works in the build (CI green: 168 of 169 tests pass, 1 skipped as "needs a real iPhone" — the Photos framed-save test, unverified, not passed; nothing tried on a phone yet). All four reviewers (Everyday user, Photographer, Designer, Tester) approved.**
 - **Find the shot, rebuilt.** A target is now a place in the scene plus a lens (1×/2×/4×/8×),
   not a tracked object. It's held by the gyro plus image matching on a small brightness
   picture. There's no Vision object tracker any more (the build 40 slowdown came from it).
