@@ -344,3 +344,19 @@ Challenge, **Photographer:** "best" means the score before the shot (`t.score`),
 Challenge, **Designer / Everyday user:** Auto is the default. The first press takes nothing until lined up, and a second press stops with no photo. If no photo has been taken yet, the stop press should take the whole view.
 
 Only a real iPhone proves: Ready within 3 s on 8 of 10 tries; matcher cost at 30 Hz with 4 places held (heat, dropped frames); drift at 4× and 8×; the one smooth zoom; click, haptic and silent switch together; Photos import after a hold-back; memory when Save copy renders a full-size 48 MP photo.
+
+## Overnight review (Steps 1–3) — Designer
+
+**REJECT** until 1–5 land (all small). Right: palette, 3:4 + dock order, touch-down shutter, Reduce Motion paths, and the ModeSwitch underline maths (33 and 86+33 centre a 20 pt bar under 86 pt words).
+
+1. **Stray system blue risk.** No app-wide tint; Darkroom Cancel/Done (DarkroomView.swift:27-41) and Results close (ResultsView.swift:45) use the default button style. Fix: `.tint(Theme.ink)` on the root view.
+2. **Save status is cut off.** ResultsView.swift:52-55 is `lineLimit(1)` between two 44 pt boxes; "Safe in Klarity. Not in Photos yet — tap Retry…" can't fit, and it's the never-lose-a-photo message. Fix: two lines, centred, shorter copy ("Safe in Klarity. Tap Retry on the camera.").
+3. **Dynamic Type breaks.** Drawer: same as Tester #3. ModeSwitch words are fixed 86 pt (ShootScreen.swift:419) with hard-coded underline offsets (:405), so "Manual" truncates at large sizes. Fix: cap the dock at `...xxxLarge`; move the underline with `matchedGeometryEffect`.
+4. **VoiceOver can't use the Darkroom.** Turning an area off is tap-only (DarkroomView.swift:214-225); hold-for-original has no VoiceOver path (DarkroomView.swift:61, ResultsView.swift:85). Fix: each label a button whose action calls `session.toggle`; add a "Show original" action.
+5. **Haptics off the set.** Toggles, ModeSwitch, Back and flip use `.selection` (light tick) instead of soft click (OptionsDrawer.swift:27,49-53; ShootScreen.swift:409,465). Success fires on Save copy and Done (ResultsView.swift:197, DarkroomView.swift:36); keep it for the frame locking. Every Auto photo adds a firm tap (ShootScreen.swift:146→163); firm tap only for your press.
+
+Nice-to-haves
+- Darkroom labels can overlap and clip (±44 pt clamp, DarkroomView.swift:221). Clamp by measured width; nudge apart. Everyday user's longer labels make this worse.
+- iPhone SE: 500 pt camera + 186 pt dock > 667 pt. Let the camera give way.
+- **iOS developer:** "Share log" in the user's drawer (OptionsDrawer.swift:35) is debug clutter (agree with Everyday user). Move it to the debug screen.
+- **Tester:** agree with your stop-press challenge: with no photo yet, stop takes the whole view, same firm tap. Also screenshot the dock at the largest text size.

@@ -33,7 +33,7 @@ struct DarkroomView: View {
                 Spacer()
                 Button("Done") {
                     session.keepDarkroom()
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
                     close()
                 }
                 .font(.body.weight(.semibold))
@@ -59,6 +59,17 @@ struct DarkroomView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { p in tapped(p, fit: fit) }
                 .onLongPressGesture(minimumDuration: 0.2, maximumDistance: 30, pressing: { holding = $0 }, perform: {})
+                .accessibilityElement(children: .contain)
+                .accessibilityActions {
+                    Button(holding ? "Show the edit" : "Show original") { holding.toggle() }
+                    ForEach(session.currentPlan) { e in
+                        Button((session.off.contains(e.id) ? "Turn on " : "Turn off ") + e.label) {
+                            skip()
+                            session.toggle(e.id)
+                            Task { await refreshFinal() }
+                        }
+                    }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 

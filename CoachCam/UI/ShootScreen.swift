@@ -149,7 +149,7 @@ struct ShootScreen: View {
     private func autoShot(score: Double) {
         let tapTime = CACurrentMediaTime()
         autoSet?.shot(tap: tapTime, score: score)
-        takePhoto(tapTime: tapTime)
+        takePhoto(tapTime: tapTime, yourPress: false)
     }
 
     /// The set ended: once every photo is in, keep them all or only the best.
@@ -161,12 +161,13 @@ struct ShootScreen: View {
         Task { await store.finishSet(discard: discard) }
     }
 
-    private func takePhoto(tapTime: CFTimeInterval) {
+    private func takePhoto(tapTime: CFTimeInterval, yourPress: Bool = true) {
         camera.capturePhoto(tapTime: tapTime)
         watchForPhoto(tapTime: tapTime)
         // Low light: the photo gathers light a little longer; say so (after the shot started).
         if camera.lowLight { toast = "Hold still…" }
-        UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.8)
+        // The firm tap is for your own press; Auto's own shots stay quiet.
+        if yourPress { UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.8) }
     }
 
     @State private var pendingTaps: Set<Double> = []
@@ -244,8 +245,8 @@ struct ShootScreen: View {
         if !store.isPending(id: id) { return "Saved to Photos" }
         switch store.access {
         case .notAsked: return "Safe in Klarity. Waiting for Photos permission."
-        case .denied: return "Safe in Klarity. Turn on Photos access to save it to Photos."
-        case .allowed: return store.isSaving ? "Saving to Photos…" : "Safe in Klarity. Not in Photos yet — tap Retry on the camera screen."
+        case .denied: return "Safe in Klarity. Turn on Photos access."
+        case .allowed: return store.isSaving ? "Saving to Photos…" : "Safe in Klarity. Tap Retry on the camera."
         }
     }
 
@@ -406,29 +407,38 @@ struct ShootScreen: View {
 struct ModeSwitch: View {
     @Binding var auto: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var underline
 
     var body: some View {
         HStack(spacing: 0) {
             word("Auto", selected: auto) { auto = true }
             word("Manual", selected: !auto) { auto = false }
         }
-        .overlay(alignment: .bottomLeading) {
-            Capsule().fill(Theme.ink).frame(width: 20, height: 2)
-                .offset(x: auto ? 33 : 86 + 33, y: -5)
-                .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.6), value: auto)
-                .accessibilityHidden(true)
-        }
-        .sensoryFeedback(.selection, trigger: auto)
+        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.6), value: auto)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: auto)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Shooting mode")
     }
 
     private func word(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.body.weight(.medium))
-                .foregroundStyle(selected ? Theme.ink : Theme.dim)
-                .frame(width: 86, height: 44)
+            VStack(spacing: 4) {
+                Text(title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(selected ? Theme.ink : Theme.dim)
+                    .fixedSize()
+                ZStack {
+                    if selected {
+                        Capsule().fill(Theme.ink)
+                            .matchedGeometryEffect(id: "underline", in: underline)
+                    }
+                }
+                .frame(width: 20, height: 2)
+                .accessibilityHidden(true)
+            }
+            .frame(minWidth: 86, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
@@ -474,7 +484,7 @@ struct BackButton: View {
     var body: some View {
         if find.target != nil {
             Button {
-                UISelectionFeedbackGenerator().selectionChanged()
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
                 find.cancelAim()
             } label: {
                 Image(systemName: "xmark")

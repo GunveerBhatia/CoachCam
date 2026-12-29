@@ -25,7 +25,7 @@ struct OptionsDrawer: View {
                 row("Save only the best", detail: "In Auto, keep the best of each set", isOn: $saveBestOnly)
                 Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 6)
                 Button {
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
                     find.cancelAim()
                     camera.flipCamera()
                     find.cameraChanged()
@@ -48,11 +48,11 @@ struct OptionsDrawer: View {
         .presentationDetents([.height(550), .large])
         .presentationBackground(Theme.sheet)
         .presentationCornerRadius(26)
-        .sensoryFeedback(.selection, trigger: coaching)
-        .sensoryFeedback(.selection, trigger: grid)
-        .sensoryFeedback(.selection, trigger: sounds)
-        .sensoryFeedback(.selection, trigger: saveBestOnly)
-        .sensoryFeedback(.selection, trigger: showEdit)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: coaching)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: grid)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: sounds)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: saveBestOnly)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: showEdit)
     }
 
     private func row(_ title: String, detail: String?, isOn: Binding<Bool>) -> some View {

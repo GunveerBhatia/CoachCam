@@ -5,5 +5,6 @@ import SwiftUI
 struct RootView: View {
     var body: some View {
         ShootScreen()
+            .tint(Theme.ink)   // No system blue anywhere.
     }
 }

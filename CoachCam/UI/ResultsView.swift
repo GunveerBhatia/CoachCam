@@ -52,7 +52,8 @@ struct ResultsView: View {
             Text(message ?? status)
                 .font(.footnote)
                 .foregroundStyle(Theme.dim)
-                .lineLimit(1)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
                 .animation(.easeOut(duration: 0.2), value: message)
             Spacer()
             Color.clear.frame(width: 44, height: 44)
@@ -89,6 +90,7 @@ struct ResultsView: View {
                 step(v.translation.width < 0 ? 1 : -1)
             }
         )
+        .accessibilityAction(named: holding ? "Show the edit" : "Show original") { holding.toggle() }
         .accessibilityAction(named: "Next look") { step(1) }
         .accessibilityAction(named: "Previous look") { step(-1) }
     }
@@ -194,8 +196,8 @@ struct ResultsView: View {
             message = "Couldn't save the copy. Try again."
             return
         }
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        message = "Copy saved. The original stays."
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
+        message = "Saved. The original stays."
         await store.flush()
     }
 }
