@@ -59,7 +59,7 @@ final class LookTests: XCTestCase {
     func testLooksAdaptToThePhoto() {
         let dark = LookRecipe.params(.clean, for: PhotoStats(testPhoto(skin: skinTones[1], dark: true)))
         XCTAssertGreaterThan(dark.exposure, 0.2, "a dark photo is brightened")
-        XCTAssertLessThanOrEqual(dark.exposure, 0.5)
+        XCTAssertLessThanOrEqual(dark.exposure, 0.4)
         let bright = LookRecipe.params(.clean, for: PhotoStats(testPhoto(skin: skinTones[1])))
         XCTAssertLessThan(bright.highlights, 1, "a blown window is calmed")
     }
@@ -68,7 +68,7 @@ final class LookTests: XCTestCase {
         for look in Look.allCases {
             let p = LookRecipe.params(look, for: PhotoStats(testPhoto(skin: skinTones[3])))
             XCTAssertLessThanOrEqual(abs(p.warmth), 0.03, "\(look)")
-            XCTAssertLessThanOrEqual(p.vibrance, 0.15, "\(look)")
+            XCTAssertLessThanOrEqual(p.vibrance, 0.3, "\(look)")
         }
     }
 

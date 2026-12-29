@@ -452,7 +452,11 @@ final class FindCamera: ObservableObject {
             updateAim(rect: r, zoom: u.zoom, time: u.time)
             // Auto set: shoots by itself once lined up and steady; skips a shot it can't line up.
             if var s = sweep, u.time >= s.pausedUntil {
-                if s.trigger.update(ready: aim?.ready == true, rotationRate: motion.snapshot.rotationRate, time: u.time) {
+                // A person in the shot: not moving fast, eyes not closed (waits a moment for that).
+                let person = t.subjectID.flatMap { id in lastSubjects.first { $0.id == id } }
+                let subjectOK = person.map { $0.speed < 0.3 && $0.eyesOpen != false } ?? true
+                if s.trigger.update(ready: aim?.ready == true, rotationRate: motion.snapshot.rotationRate,
+                                    subjectOK: subjectOK, time: u.time) {
                     sweep = s
                     sweepShoot(time: u.time)
                 } else if u.time - s.targetStart > Self.sweepShotTimeout {

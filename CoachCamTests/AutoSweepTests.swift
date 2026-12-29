@@ -74,4 +74,24 @@ final class AutoSweepTests: XCTestCase {
         XCTAssertEqual(set.best, "a")
         XCTAssertTrue(set.discard.isEmpty, "never throw away the only photo")
     }
+
+    func testWaitsBrieflyForEyesAndStillness() {
+        var t = AutoSweep.Trigger()
+        XCTAssertFalse(t.update(ready: true, rotationRate: 0.05, subjectOK: false, time: 0))
+        XCTAssertFalse(t.update(ready: true, rotationRate: 0.05, subjectOK: false, time: 0.4), "eyes closed: waits")
+        XCTAssertTrue(t.update(ready: true, rotationRate: 0.05, subjectOK: true, time: 0.5), "eyes open: shoots")
+        var u = AutoSweep.Trigger()
+        _ = u.update(ready: true, rotationRate: 0.05, subjectOK: false, time: 0)
+        XCTAssertTrue(u.update(ready: true, rotationRate: 0.05, subjectOK: false, time: 1.05), "never hangs")
+    }
+
+    func testABlurredPhotoDoesntWin() {
+        var set = AutoSet(saveBestOnly: true)
+        set.shot(tap: 1, score: 0.9)
+        set.shot(tap: 2, score: 0.7)
+        set.arrived(tap: 1, id: "blurred", sharpness: 2)
+        set.arrived(tap: 2, id: "sharp", sharpness: 10)
+        set.end()
+        XCTAssertEqual(set.best, "sharp")
+    }
 }

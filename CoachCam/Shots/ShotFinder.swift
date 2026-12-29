@@ -84,13 +84,16 @@ enum ShotFinder {
         switch c {
         case ..<0.18: return 0             // at the neck or the face: never
         case ..<0.22: return 0.4
-        case ..<0.4: return 1              // head and shoulders, chest
-        case ..<0.45: return 0.6
-        case ..<0.63: return 1             // waist, hips
-        case ..<0.7: return 0.75           // mid-thigh
-        case ..<0.82: return 0.25          // knees
-        case ..<1.0: return 0.2            // shins, ankles, feet cut off
-        default: return 1                  // whole body
+        case ..<0.34: return 1             // head and shoulders, chest
+        case ..<0.44: return 0.5           // elbows, waist
+        case ..<0.48: return 0.8
+        case ..<0.53: return 0.6           // wrists
+        case ..<0.68: return 1             // hips to mid-thigh
+        case ..<0.8: return 0.25           // knees
+        case ..<0.9: return 0.6            // mid-calf
+        case ..<1.0: return 0.2            // ankles
+        case ..<1.04: return 0.3           // feet touching the edge
+        default: return 1                  // whole body with room
         }
     }
 

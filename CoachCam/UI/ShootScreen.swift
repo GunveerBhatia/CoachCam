@@ -189,9 +189,17 @@ struct ShootScreen: View {
                 // Part of an Auto set: hold it back right away (before any other wait), so a save
                 // already running can't send it to Photos early.
                 var inSet = false
-                if let id = kept?.id, autoSet?.arrived(tap: photo.timing.tap, id: id) == true {
-                    inSet = true
+                let isSetShot = autoSet?.shots.contains { abs($0.tap - photo.timing.tap) < 0.0005 } == true
+                if let id = kept?.id, isSetShot {
+                    // Hold it back first (before any wait), so a save already running can't send
+                    // it to Photos early. Then measure how sharp it really is.
                     if autoSet?.saveBestOnly == true { store.holdBack(id) }
+                    let sharpness: Double? = autoSet?.saveBestOnly == true
+                        ? await Task.detached(priority: .userInitiated) { () -> Double? in
+                            ImageUtil.thumbnail(from: data, maxPixelSize: 512)?.cgImage.flatMap { Sharpness.measure($0) }
+                        }.value
+                        : nil
+                    inSet = autoSet?.arrived(tap: photo.timing.tap, id: id, sharpness: sharpness) == true
                 } else if kept == nil {
                     autoSet?.failed(tap: photo.timing.tap)   // Held in memory; it goes to Photos on its own.
                 }

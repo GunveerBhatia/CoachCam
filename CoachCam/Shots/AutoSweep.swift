@@ -46,10 +46,15 @@ enum AutoSweep {
 
         init() {}
 
-        mutating func update(ready: Bool, rotationRate: Double, time: Double) -> Bool {
+        /// `subjectOK`: the person isn't moving fast and their eyes aren't closed. It waits for
+        /// that up to `waitForSubject` more, then shoots anyway (a set never hangs).
+        var waitForSubject = 0.7
+
+        mutating func update(ready: Bool, rotationRate: Double, subjectOK: Bool = true, time: Double) -> Bool {
             guard ready, rotationRate < steadyRate else { since = nil; return false }
             if since == nil { since = time }
-            return time - (since ?? time) >= hold
+            let held = time - (since ?? time)
+            return held >= hold && (subjectOK || held >= hold + waitForSubject)
         }
 
         mutating func reset() { since = nil }
@@ -63,6 +68,8 @@ struct AutoSet {
         var tap: Double
         var score: Double
         var id: String?
+        /// How sharp the photo really is (measured after the shot), if known.
+        var sharpness: Double?
     }
 
     let saveBestOnly: Bool
@@ -75,9 +82,10 @@ struct AutoSet {
 
     /// A photo arrived (kept in the app). Returns true if it belongs to this set.
     @discardableResult
-    mutating func arrived(tap: Double, id: String) -> Bool {
+    mutating func arrived(tap: Double, id: String, sharpness: Double? = nil) -> Bool {
         guard let i = shots.firstIndex(where: { abs($0.tap - tap) < 0.0005 }) else { return false }
         shots[i].id = id
+        shots[i].sharpness = sharpness
         return true
     }
 
@@ -91,8 +99,39 @@ struct AutoSet {
 
     var ids: [String] { shots.compactMap(\.id) }
 
-    var best: String? { shots.filter { $0.id != nil }.max { $0.score < $1.score }?.id }
+    /// The best photo: the frame's score times how sharp the photo really came out (relative
+    /// to the sharpest of the set), so a blurred shot doesn't win.
+    var best: String? {
+        let arrived = shots.filter { $0.id != nil }
+        let sharpest = arrived.compactMap(\.sharpness).max() ?? 0
+        func value(_ s: Shot) -> Double {
+            guard sharpest > 0, let sh = s.sharpness else { return s.score }
+            return s.score * (0.4 + 0.6 * sh / sharpest)
+        }
+        return arrived.max { value($0) < value($1) }?.id
+    }
 
     /// What not to save (only with "Save only the best").
     var discard: [String] { saveBestOnly ? ids.filter { $0 != best } : [] }
+}
+
+/// How sharp a photo is: mean absolute Laplacian of a small grey copy (higher = sharper).
+/// Only compared within one set, so the scale doesn't matter.
+enum Sharpness {
+    static func measure(_ image: CGImage, width: Int = 192, height: Int = 256) -> Double? {
+        var px = [UInt8](repeating: 0, count: width * height)
+        guard let ctx = CGContext(data: &px, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var total = 0.0
+        for y in 1..<(height - 1) {
+            for x in 1..<(width - 1) {
+                let i = y * width + x
+                let lap = 4 * Int(px[i]) - Int(px[i - 1]) - Int(px[i + 1]) - Int(px[i - width]) - Int(px[i + width])
+                total += Double(abs(lap))
+            }
+        }
+        return total / Double((width - 2) * (height - 2))
+    }
 }

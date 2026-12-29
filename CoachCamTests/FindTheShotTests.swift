@@ -345,6 +345,10 @@ final class ShotFinderTests: XCTestCase {
         XCTAssertLessThan(ShotFinder.cutScore(0.92), 0.5)
         XCTAssertEqual(ShotFinder.cutScore(0.55), 1)
         XCTAssertEqual(ShotFinder.cutScore(1.05), 1)
+        XCTAssertLessThan(ShotFinder.cutScore(0.38), 1, "elbows")
+        XCTAssertLessThan(ShotFinder.cutScore(0.5), 1, "wrists")
+        XCTAssertEqual(ShotFinder.cutScore(0.66), 1, "mid-thigh is fine")
+        XCTAssertLessThan(ShotFinder.cutScore(1.01), 0.5, "feet touching the edge")
     }
 
     func testATurbanOrHatCountsAsTheHead() {

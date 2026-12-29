@@ -360,3 +360,17 @@ Nice-to-haves
 - iPhone SE: 500 pt camera + 186 pt dock > 667 pt. Let the camera give way.
 - **iOS developer:** "Share log" in the user's drawer (OptionsDrawer.swift:35) is debug clutter (agree with Everyday user). Move it to the debug screen.
 - **Tester:** agree with your stop-press challenge: with no photo yet, stop takes the whole view, same firm tap. Also screenshot the dock at the largest text size.
+
+## Overnight review (Steps 1–3) — Photographer
+
+**REJECT.** Lens-sized frames, the head measured from hair or turban, 11% headroom, no 0.5× on close faces, and Auto built from the deduped options are all right. Blocking:
+1. **Faded blacks are milky.** PhotoRenderer.swift:67-77 adds `fade` in Core Image's linear light, so 0.06 turns black into about 27% grey (Velvet about 17%). Fix: run fade and the tone curve between `linearToSRGBToneCurve` and `sRGBToneCurveToLinear`, and cap fade at 0.04.
+2. **The looks barely differ, worst on portraits.** Contrast maps to only ±0.7–2.7% (PhotoRenderer.swift:49), and the skin clamps (Looks.swift:102-108) squeeze Clean, Ember, Tide and Bloom to within 0.02 warmth of each other. Fix: `o = (contrast−1)×0.4`, clamp ±0.08. Allow vibrance up to 0.3 with skin (CIVibrance already protects skin). Add a test: every pair of looks differs by a mean ΔE of 3 or more on a portrait grid.
+3. **"Lift the subject" lifts the belly, not the face.** DarkroomPlan.swift:121-122: the mask is full only in the inner half, so the face gets about 30%. Fix: when a face is inside the subject, centre the lift on `face.insetBy(-0.8w, -0.8h)` at 0.3 stops, and give the body 0.15.
+4. **Auto fires through blinks and steps, then keeps the wrong one.** AutoSweep.swift:49-53 only checks the phone. Fix: also require subject speed under 0.3 and eyes not closed; wait up to 0.3 s for open eyes. I agree with the **Tester**: `AutoSet.best` (AutoSweep.swift:94) uses the score from before the shot. Use the photo's own sharpness × eyes open × the frame score.
+5. **Cut bands.** ShotFinder.swift:83-94 scores 1 at the elbows (0.36–0.42) and wrists (0.48–0.53), penalises mid-thigh (0.63–0.70), and a frame touching the feet counts as whole. Fix: 0.34–0.44 →0.5, 0.48–0.53 →0.6, 0.53–0.68 →1, 0.80–0.90 →0.6, ≥1.04 whole, 1.0–1.04 →0.3.
+6. **Base exposure greys snow and flattens night.** Looks.swift:120-123. Fix: correct only outside 0.30–0.55 mean luma, ×0.45, clamp ±0.4.
+
+Nice-to-haves: the light frame needs detail over 10 and a mean under 230 (no blank sky). Calm highlights with a tone curve, not exposure, so there are no grey ovals. Cap overlapping edits at 0.7 stops per pixel.
+**Image engineer:** you missed the linear-light problem in 1. Check every bias and curve.
+Only an iPhone can show: skin on deep, medium and light skin, HDR highlights, and blink timing.

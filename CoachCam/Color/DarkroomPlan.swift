@@ -47,6 +47,8 @@ struct DarkroomScene: Equatable {
     /// Where the light comes from (a point, maybe at the edge), 0–1.
     var light: CGPoint?
     var subject: CGRect?
+    /// The main face (if any), so the lift lands on the face, not the middle of the body.
+    var face: CGRect?
     /// Brightest area, if it's close to clipping.
     var hotspot: CGRect?
     /// A dark, busy band at the bottom.
@@ -94,7 +96,9 @@ enum DarkroomPlan {
         if bn > 0, bottom / Double(bn) < stats.meanLuma - 0.06 {
             fg = CGRect(x: -0.1, y: 0.78, width: 1.2, height: 0.3)
         }
-        return DarkroomScene(light: light, subject: subj, hotspot: hotspot, foreground: fg, stats: stats)
+        let face = faces.filter { f in subj.map { $0.intersects(f) } ?? true }
+            .max(by: { $0.width * $0.height < $1.width * $1.height })
+        return DarkroomScene(light: light, subject: subj, face: face, hotspot: hotspot, foreground: fg, stats: stats)
     }
 
     /// The styles Refresh goes through, so each one is clearly different.
@@ -118,7 +122,13 @@ enum DarkroomPlan {
         if let hot = scene.hotspot, w.calm > 0 {
             add(.calmHighlights, hot, -0.35 * w.calm - min(0.2, s.clipped * 3))
         }
-        if let subject = scene.subject, w.lift > 0 {
+        if let face = scene.face, w.lift > 0 {
+            // The face gets the light; the body a little.
+            add(.liftSubject, face.insetBy(dx: -face.width * 0.8, dy: -face.height * 0.8), 0.3 * w.lift)
+            if let subject = scene.subject, subject.height > face.height * 2.5 {
+                add(.liftSubject, subject.insetBy(dx: -subject.width * 0.1, dy: -subject.height * 0.05), 0.15 * w.lift)
+            }
+        } else if let subject = scene.subject, w.lift > 0 {
             add(.liftSubject, subject.insetBy(dx: -subject.width * 0.15, dy: -subject.height * 0.1), 0.32 * w.lift)
         }
         if let light = scene.light, w.glow > 0 {

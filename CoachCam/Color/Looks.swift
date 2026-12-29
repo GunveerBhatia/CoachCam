@@ -77,7 +77,7 @@ enum LookRecipe {
             p.contrast = 1.08
             p.highlights = min(p.highlights, 0.8)
         case .linen:
-            p.fade = 0.06
+            p.fade = 0.04
             p.contrast = 0.92
             p.saturation = 0.86
             p.warmth = 0.02
@@ -103,7 +103,7 @@ enum LookRecipe {
             // Skin stays its own colour: small colour shifts, no saturation boost.
             p.warmth = max(-0.02, min(0.03, p.warmth))
             p.tint = max(-0.008, min(0.012, p.tint))
-            p.vibrance = min(p.vibrance, 0.15)
+            p.vibrance = min(p.vibrance, 0.3)   // Core Image's vibrance already spares skin.
             p.saturation = min(max(p.saturation, 0.9), 1.0)
         }
         // Already very colourful: don't push it further.
@@ -118,8 +118,9 @@ enum LookRecipe {
     static func base(_ s: PhotoStats) -> LookParams {
         var p = LookParams()
         let target = 0.42
-        if s.meanLuma > 0.01 {
-            p.exposure = max(-0.5, min(0.5, log2(target / s.meanLuma) * 0.45))
+        // Only fix a clearly dark or bright photo (snow stays white, night stays night).
+        if s.meanLuma > 0.01, s.meanLuma < 0.30 || s.meanLuma > 0.55 {
+            p.exposure = max(-0.4, min(0.4, log2(target / s.meanLuma) * 0.45))
         }
         if s.clipped > 0.02 { p.highlights = max(0.6, 1 - s.clipped * 4) }
         if s.crushed > 0.05 { p.shadows = min(0.4, s.crushed * 2) }

@@ -43,19 +43,6 @@ enum PhotoRenderer {
             f.amount = Float(p.vibrance)
             img = f.outputImage ?? img
         }
-        if p.contrast != 1 {
-            // A gentle S-curve with fixed ends: more contrast without crushing black or
-            // clipping white.
-            let o = CGFloat(max(-0.06, min(0.06, (p.contrast - 1) * 0.15)))
-            let f = CIFilter.toneCurve()
-            f.inputImage = img
-            f.point0 = CGPoint(x: 0, y: 0)
-            f.point1 = CGPoint(x: 0.25, y: 0.25 - o)
-            f.point2 = CGPoint(x: 0.5, y: 0.5)
-            f.point3 = CGPoint(x: 0.75, y: 0.75 + o)
-            f.point4 = CGPoint(x: 1, y: 1)
-            img = f.outputImage ?? img
-        }
         if p.saturation != 1 {
             let f = CIFilter.colorControls()
             f.inputImage = img
@@ -64,16 +51,40 @@ enum PhotoRenderer {
             f.brightness = 0
             img = f.outputImage ?? img
         }
-        if p.fade > 0 {
-            let k = CGFloat(1 - p.fade), b = CGFloat(p.fade)
-            let f = CIFilter.colorMatrix()
-            f.inputImage = img
-            f.rVector = CIVector(x: k, y: 0, z: 0, w: 0)
-            f.gVector = CIVector(x: 0, y: k, z: 0, w: 0)
-            f.bVector = CIVector(x: 0, y: 0, z: k, w: 0)
-            f.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
-            f.biasVector = CIVector(x: b, y: b, z: b, w: 0)
-            img = f.outputImage ?? img
+        // Curves and fade work on gamma-encoded values (as the eye sees them), not linear light:
+        // a fade of 0.04 is a 4% lift of black, not 20%.
+        if p.contrast != 1 || p.fade > 0 {
+            let toGamma = CIFilter.linearToSRGBToneCurve()
+            toGamma.inputImage = img
+            img = toGamma.outputImage ?? img
+            if p.contrast != 1 {
+                // A gentle S-curve with fixed ends: more contrast without crushing black or
+                // clipping white.
+                let o = CGFloat(max(-0.08, min(0.08, (p.contrast - 1) * 0.4)))
+                let f = CIFilter.toneCurve()
+                f.inputImage = img
+                f.point0 = CGPoint(x: 0, y: 0)
+                f.point1 = CGPoint(x: 0.25, y: 0.25 - o)
+                f.point2 = CGPoint(x: 0.5, y: 0.5)
+                f.point3 = CGPoint(x: 0.75, y: 0.75 + o)
+                f.point4 = CGPoint(x: 1, y: 1)
+                img = f.outputImage ?? img
+            }
+            if p.fade > 0 {
+                let fade = min(0.04, p.fade)
+                let k = CGFloat(1 - fade), b = CGFloat(fade)
+                let f = CIFilter.colorMatrix()
+                f.inputImage = img
+                f.rVector = CIVector(x: k, y: 0, z: 0, w: 0)
+                f.gVector = CIVector(x: 0, y: k, z: 0, w: 0)
+                f.bVector = CIVector(x: 0, y: 0, z: k, w: 0)
+                f.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+                f.biasVector = CIVector(x: b, y: b, z: b, w: 0)
+                img = f.outputImage ?? img
+            }
+            let toLinear = CIFilter.sRGBToneCurveToLinear()
+            toLinear.inputImage = img
+            img = toLinear.outputImage ?? img
         }
         return img.cropped(to: extent)
     }
