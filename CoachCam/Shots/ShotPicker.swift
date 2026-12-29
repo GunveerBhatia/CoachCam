@@ -1,0 +1,148 @@
+import CoreGraphics
+import Foundation
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
+
+/// What a picker is told: the numbered frames on offer (in words) and what Apple's scene
+/// classifier thinks the place is.
+struct PickerFacts: Equatable {
+    var options: [ShotOption]
+    var sceneLabels: [String]
+}
+
+/// A picker's answer. It may choose one of the numbered frames (0-based), name it (2–4
+/// words) and give one tip (at most 6 words). It never gives coordinates.
+struct PickerAnswer: Equatable {
+    var choice: Int?
+    var label: String?
+    var tip: String?
+}
+
+/// Swappable: the on-device model today; another model could be compared later behind the
+/// same protocol.
+protocol ShotPicker: AnyObject {
+    var name: String { get }
+    var isAvailable: Bool { get }
+    func answer(_ facts: PickerFacts) async -> PickerAnswer?
+}
+
+extension ShotPicker {
+    /// The frames in words, numbered from 1, for a language model.
+    static func describe(_ facts: PickerFacts) -> String {
+        var lines: [String] = []
+        if !facts.sceneLabels.isEmpty {
+            lines.append("The place looks like: \(facts.sceneLabels.prefix(4).joined(separator: ", ")).")
+        }
+        lines.append("Candidate photos:")
+        for (i, o) in facts.options.enumerated() {
+            lines.append("\(i + 1). \(PickerText.describe(o))")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+enum PickerText {
+    static func describe(_ o: ShotOption) -> String {
+        let what: String
+        switch (o.kind, o.subjectKind) {
+        case (.wide, _): what = "the whole place, wide"
+        case (.light, _): what = "the brightest light in the scene"
+        case (.detail, _): what = "a close detail of an object"
+        case (_, .person?): what = "a person"
+        case (_, .animal?): what = "an animal"
+        default: what = "an object"
+        }
+        let x = o.rect.midX < 0.36 ? "on the left" : (o.rect.midX > 0.64 ? "on the right" : "in the middle")
+        let lens = o.lens < 1 ? "0.5x" : "\(Int(o.lens))x"
+        return "\(what), \(x), \(lens) lens"
+    }
+
+    /// Reads "number | label | tip". Anything that doesn't follow the rules is dropped.
+    static func parse(_ text: String, count: Int) -> PickerAnswer? {
+        guard let line = text.split(whereSeparator: \.isNewline).map(String.init)
+            .first(where: { $0.contains("|") }) else { return nil }
+        let parts = line.split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'*."))) }
+        guard parts.count >= 2 else { return nil }
+        var answer = PickerAnswer()
+        let digits = parts[0].filter(\.isNumber)
+        if let n = Int(digits), n >= 1, n <= count { answer.choice = n - 1 }
+        answer.label = cleanLabel(parts[1])
+        if parts.count >= 3 { answer.tip = cleanTip(parts[2]) }
+        guard answer.choice != nil || answer.label != nil || answer.tip != nil else { return nil }
+        return answer
+    }
+
+    /// 2–4 plain words, at most 28 characters, first letter capital.
+    static func cleanLabel(_ s: String) -> String? {
+        let words = s.split(separator: " ").map(String.init)
+        guard (2...4).contains(words.count), s.count <= 28,
+              s.allSatisfy({ $0.isLetter || $0 == " " || $0 == "'" || $0 == "-" }) else { return nil }
+        return s.prefix(1).uppercased() + s.dropFirst()
+    }
+
+    /// At most 6 words, at most 40 characters, no numbers (no coordinates).
+    static func cleanTip(_ s: String) -> String? {
+        let words = s.split(separator: " ")
+        guard (1...6).contains(words.count), s.count <= 40, !s.contains(where: \.isNumber) else { return nil }
+        let t = s.prefix(1).uppercased() + s.dropFirst()
+        return t
+    }
+}
+
+/// No model: chooses nothing, names nothing. Everything still works without labels.
+final class RuleShotPicker: ShotPicker {
+    let name = "rules"
+    var isAvailable: Bool { true }
+    func answer(_ facts: PickerFacts) async -> PickerAnswer? { nil }
+}
+
+/// Apple's on-device language model (Apple Intelligence), when this iPhone has it turned on.
+/// It reads the numbered frames in words and answers "number | label | tip". It never places
+/// a frame; that stays with the measured frames.
+final class OnDeviceShotPicker: ShotPicker {
+    let name = "on-device model"
+
+    var isAvailable: Bool {
+        #if canImport(FoundationModels)
+        if case .available = SystemLanguageModel.default.availability { return true }
+        #endif
+        return false
+    }
+
+    /// Why it isn't available (for the log).
+    var availabilityNote: String {
+        #if canImport(FoundationModels)
+        switch SystemLanguageModel.default.availability {
+        case .available: return "available"
+        case .unavailable(let reason): return "unavailable (\(reason))"
+        @unknown default: return "unknown"
+        }
+        #else
+        return "not in this iOS"
+        #endif
+    }
+
+    func answer(_ facts: PickerFacts) async -> PickerAnswer? {
+        #if canImport(FoundationModels)
+        guard isAvailable, !facts.options.isEmpty else { return nil }
+        let prompt = Self.describe(facts) + "\nWhich number is the best photo? Reply on one line: number | label | tip"
+        do {
+            let session = LanguageModelSession(instructions: """
+                You help someone take a photo with their phone. You get numbered candidate photos \
+                described in words. Reply with exactly one line: number | label | tip. \
+                number: the best candidate. label: 2 to 4 plain words naming what the photo shows. \
+                tip: at most 6 words telling the photographer one thing to do. No numbers in the tip.
+                """)
+            let response = try await session.respond(to: prompt)
+            return PickerText.parse(response.content, count: facts.options.count)
+        } catch {
+            Log.warn("On-device picker failed: \(error.localizedDescription)")
+            return nil
+        }
+        #else
+        return nil
+        #endif
+    }
+}

@@ -5,9 +5,8 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var camera: CameraService
     @ObservedObject var store: PhotoStore
-    let smart: SmartCamera
+    let find: FindCamera
     @ObservedObject private var shotLog = ShotLog.shared
-    @AppStorage(SettingsKey.lockSound) private var lockSound = true
     @State private var showClearOriginals = false
     @State private var showClearLog = false
     @State private var showDebug = false
@@ -21,12 +20,7 @@ struct SettingsView: View {
                         Label("Share log", systemImage: "square.and.arrow.up")
                     }
                 } footer: {
-                    Text("What the camera saw and did: each pick, lock, loss and photo. Send it after testing.")
-                }
-                Section {
-                    Toggle("Lock sound", isOn: $lockSound)
-                } footer: {
-                    Text("A short sound when the frame locks. The silent switch always wins.")
+                    Text("What the camera saw and did, with the time of every step: frames found, your pick, the zoom, Ready, each photo. Send it after testing.")
                 }
                 Section("Photos") {
                     LabeledContent("Photos access", value: SystemPhotoLibrary.statusText)
@@ -91,7 +85,7 @@ struct SettingsView: View {
                 }
             }
             .navigationDestination(isPresented: $showDebug) {
-                DebugScreen(camera: camera, smart: smart)
+                DebugScreen(camera: camera, find: find)
             }
         }
     }

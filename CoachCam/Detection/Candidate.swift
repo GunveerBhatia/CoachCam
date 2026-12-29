@@ -30,8 +30,6 @@ struct Candidate: Equatable {
     var contrast: Double?
     /// Its average brightness (0–1). nil = not measured.
     var luma: Double?
-    /// What it looks like (a tiny brightness pattern), only while following a picked shot.
-    var appearance: [Float]?
 
     init(kind: SubjectKind, box: CGRect, confidence: Double, eyesOpen: Bool? = nil,
          contrast: Double? = nil, luma: Double? = nil) {
@@ -60,6 +58,8 @@ struct FrameObservation {
     var subjectSharpness: Double = 0
     /// Faces found this frame, with how bright each one is (for face exposure).
     var faces: [FaceSample] = []
+    /// What Apple's scene classifier thinks the place is (a few words, most likely first).
+    var sceneLabels: [String] = []
 }
 
 /// One face: where it is (upright 0–1) and its brightness (preview luma 0–1, inner part of

@@ -165,12 +165,11 @@ final class FaceExposureTests: XCTestCase {
     }
 
     func testFaceOfTheSubjectIsUsed() {
-        let person = subject(1, .person, x: 0.3, y: 0.2, w: 0.4, h: 0.7)
-        let shot = ShotPlanner().rawShots([person]).first
+        let frame = CGRect(x: 0.25, y: 0.15, width: 0.5, height: 0.5)
         let inside = FaceSample(box: CGRect(x: 0.42, y: 0.22, width: 0.16, height: 0.14), luma: 0.1)
         let outside = FaceSample(box: CGRect(x: 0.8, y: 0.1, width: 0.1, height: 0.1), luma: 0.6)
-        XCTAssertEqual(SmartCamera.subjectFace(shot, faces: [outside, inside]), inside)
-        XCTAssertNil(SmartCamera.subjectFace(nil, faces: [inside]))
+        XCTAssertEqual(FindCamera.subjectFace(in: frame, faces: [outside, inside]), inside)
+        XCTAssertNil(FindCamera.subjectFace(in: nil, faces: [inside]))
     }
 
     /// Bright lamp all around, dark face in the middle: the face's own brightness is measured.

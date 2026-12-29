@@ -1,42 +1,38 @@
 import AVKit
 import SwiftUI
 
-/// The camera screen: one smart camera.
+/// The camera screen.
 ///
-/// **Pick:** the viewfinder, up to 3 small live previews of the photos on offer (best first),
-/// shutter, last photo, hands-free, flip, lens buttons, More. Tap a preview, or tap anything in
-/// the viewfinder, to make it the shot.
-/// **Guide:** the other options hide; the target frame, one dashed line to it, the camera zooms
-/// as you line up; it locks with a soft haptic and sound. X or a tap outside the frame goes back.
+/// Full-width 3:4 camera at the top; below it one tip line, then the last photo, the shutter
+/// and the options button. Hold still and Find the shot frames the best shot (a real lens
+/// view) with dots for others; tap one (or anything) and follow the dotted line until it says
+/// Ready. You press the shutter: Manual never shoots by itself.
 ///
 /// The shutter never waits for anything: the photo is taken first, kept safely in the app,
-/// and only then copied to Photos (asking permission the first time). While guiding, if the
-/// whole target is on screen you get that framing (lined up or not; the full original stays
-/// recoverable); if part of it is off screen you get the whole view and a short note.
-/// With no pick, the whole view.
+/// and only then copied to Photos (asking permission the first time). What fills the screen is
+/// the photo: no crop.
 ///
-/// The smart camera can be switched off on the hidden debug screen: then this is a plain
-/// camera (no analysis, no frame, no hands-free), to tell camera bugs from smart-camera bugs.
+/// Find the shot can be switched off on the hidden debug screen: then this is a plain camera.
 struct ShootScreen: View {
     @StateObject private var camera = CameraService()
     @StateObject private var store = PhotoStore.live()
     // @State, not @StateObject: this screen must not redraw on every analysis. Only the small
-    // views that show the smart camera's state observe it.
-    @State private var smart = SmartCamera()
+    // views that show Find the shot's state observe it.
+    @State private var find = FindCamera()
     @AppStorage(SettingsKey.smartCameraEnabled) private var smartOn = true
-    @AppStorage(SettingsKey.handsFree) private var handsFree = false
-    @AppStorage(SettingsKey.lockSound) private var lockSound = true
-    @AppStorage(SettingsKey.guideEnabled) private var guideZoom = true
-    /// The frame chosen at each shutter press, by press time (nil = full photo).
-    @State private var framesByTap: [Double: CGRect?] = [:]
+    @AppStorage(SettingsKey.coaching) private var coaching = true
+    @AppStorage(SettingsKey.sounds) private var sounds = true
+    @AppStorage(SettingsKey.grid) private var grid = false
 
     @State private var lastImage: UIImage?
     @State private var lastPhotoID: String?
+    @State private var photoPop = 0
+    @State private var showOptions = false
     @State private var showSettings = false
+    @State private var wantSettings = false
     @State private var showViewer = false
     @State private var focusPoint: CGPoint?
     @State private var pinchStartZoom: CGFloat?
-    @State private var lastPinch = 0.0
     @State private var toast: String?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -44,30 +40,33 @@ struct ShootScreen: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                Color.black.ignoresSafeArea()
+                Theme.background.ignoresSafeArea()
                 if camera.authorization == .denied || camera.authorization == .restricted {
                     cameraDenied
                 } else {
                     VStack(spacing: 0) {
-                        topBar
                         viewfinder
                             .frame(width: geo.size.width, height: geo.size.width * 4 / 3)
-                        Spacer(minLength: 4)
-                        dotsRow
-                        bottomBar
-                        Spacer(minLength: 8)
+                        dock
                     }
                 }
             }
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
+        .sheet(isPresented: $showOptions, onDismiss: {
+            if wantSettings { wantSettings = false; showSettings = true }
+        }) {
+            OptionsDrawer(camera: camera, find: find, openSettings: {
+                wantSettings = true
+                showOptions = false
+            })
+        }
         .sheet(isPresented: $showSettings) {
-            SettingsView(camera: camera, store: store, smart: smart)
+            SettingsView(camera: camera, store: store, find: find)
         }
         .fullScreenCover(isPresented: $showViewer) {
-            PhotoViewer(image: lastImage, status: lastPhotoStatus, framedCopyAvailable: framedCopyAvailable,
-                        addFramedCopy: addFramedCopy) { showViewer = false }
+            PhotoViewer(image: lastImage, status: lastPhotoStatus) { showViewer = false }
         }
         // Volume buttons and the Camera Control button take a photo on press.
         .onCameraCaptureEvent { event in
@@ -76,10 +75,9 @@ struct ShootScreen: View {
         .onAppear {
             connectCamera()
             camera.start()
-            smart.handsFree = handsFree
-            smart.lockSound = lockSound
-            smart.guideZoomEnabled = guideZoom
-            updateSmart()
+            find.coaching = coaching
+            find.sounds = sounds
+            updateFind()
             UIApplication.shared.isIdleTimerDisabled = true
             Task { await store.flush() }   // Photos left over from earlier (e.g. permission was off).
         }
@@ -87,88 +85,60 @@ struct ShootScreen: View {
             switch phase {
             case .active:
                 camera.start()
-                updateSmart()
+                updateFind()
                 Task { await store.flush() }   // You may have turned Photos access on in Settings.
             case .background:
                 camera.stop()
-                smart.stop()
+                find.stop()
             default:
                 break
             }
         }
-        .onChange(of: smartOn) { _, _ in updateSmart() }
-        .onChange(of: lockSound) { _, on in smart.lockSound = on }
-        .onChange(of: guideZoom) { _, on in smart.guideZoomEnabled = on }
-        .onChange(of: handsFree) { _, on in
-            smart.handsFree = on
-            showToast(on ? "Hands-free on" : "Hands-free off")
-        }
-        // Never shoot by itself behind Settings or the photo viewer, or when the app isn't active.
-        .onChange(of: showSettings) { _, _ in updatePause() }
-        .onChange(of: showViewer) { _, _ in updatePause() }
-        .onChange(of: scenePhase) { _, _ in updatePause() }
+        .onChange(of: smartOn) { _, _ in updateFind() }
+        .onChange(of: coaching) { _, on in find.coaching = on }
+        .onChange(of: sounds) { _, on in find.sounds = on }
     }
 
-    private func updatePause() {
-        smart.pausedBecause = showSettings ? "Settings open"
-            : showViewer ? "photo open"
-            : scenePhase != .active ? "app not active"
-            : nil
-    }
-
-    /// Starts or stops the smart camera, following the debug switch.
-    private func updateSmart() {
+    /// Starts or stops Find the shot, following the debug switch.
+    private func updateFind() {
         if smartOn && scenePhase != .background {
-            smart.start(camera: camera)
+            find.start(camera: camera)
         } else {
-            smart.stop()
+            find.stop()
         }
     }
 
     // MARK: - Shooting
 
-    /// Your shutter tap (button, volume or Camera Control).
+    /// Your shutter press (button, volume or Camera Control). The whole view, right away.
     private func shoot(tapTime: CFTimeInterval) {
-        let decision: (frame: CGRect?, note: String?) = smartOn ? smart.shutterFrame() : (nil, nil)
-        let frame = decision.frame
-        framesByTap[tapTime] = .some(frame)
         camera.capturePhoto(tapTime: tapTime)
-        if let note = decision.note { showToast(note) }
-        watchForPhoto(tapTime: tapTime, kind: "shutter")
+        watchForPhoto(tapTime: tapTime)
         // Low light: the photo gathers light a little longer; say so (after the shot started).
         if camera.lowLight { toast = "Hold still…" }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if smartOn { smart.recordCapture(time: tapTime, manual: true, frame: frame) }
+        UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.8)
+        if smartOn { find.recordShot(time: tapTime) }
     }
 
+    @State private var pendingTaps: Set<Double> = []
+
     private func connectCamera() {
-        smart.onAutoCapture = { shot in
-            let tapTime = CACurrentMediaTime()
-            framesByTap[tapTime] = .some(shot.frame)
-            camera.capturePhoto(tapTime: tapTime)
-            watchForPhoto(tapTime: tapTime, kind: "hands-free")
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        }
         camera.onPhoto = { photo in
             Task { @MainActor in
-                let frame = framesByTap.removeValue(forKey: photo.timing.tap) ?? nil
+                pendingTaps.remove(photo.timing.tap)
                 let data = photo.data
                 let preview = Task.detached(priority: .userInitiated) { () -> UIImage? in
-                    guard let image = ImageUtil.thumbnail(from: data, maxPixelSize: 2400) else { return nil }
-                    guard let frame, let cg = image.cgImage else { return image }
-                    let px = FrameComposer.pixelRect(frame, in: CGSize(width: cg.width, height: cg.height))
-                    return cg.cropping(to: px).map { UIImage(cgImage: $0) } ?? image
+                    ImageUtil.thumbnail(from: data, maxPixelSize: 2400)
                 }
-                let kept = await store.keep(data, fileExtension: photo.fileExtension, timing: photo.timing, frame: frame)
-                ShotLog.shared.add(String(format: "PHOTO #%d arrived %.2f s after the tap · %@ · %@", photo.timing.number,
+                let kept = await store.keep(data, fileExtension: photo.fileExtension, timing: photo.timing, frame: nil)
+                ShotLog.shared.add(String(format: "PHOTO #%d arrived %.2f s after the tap · %@", photo.timing.number,
                                           CACurrentMediaTime() - photo.timing.tap,
-                                          frame.map { String(format: "framed %.0f%%×%.0f%% of the photo", $0.width * 100, $0.height * 100) } ?? "full photo",
                                           kept.map { "kept safely (\($0.url.lastPathComponent))" } ?? "NOT written to storage — held in memory, Retry banner shown"))
                 ShotLog.shared.add("  exposure at press: \(photo.timing.exposure.isEmpty ? "?" : photo.timing.exposure)")
-                ShotLog.shared.add("  photo's own EXIF: \(ExposureNote.exifSummary(data))")
                 if toast == "Hold still…" { toast = nil }
                 lastImage = await preview.value
                 lastPhotoID = kept?.id
+                photoPop += 1
                 if store.access == .notAsked {
                     await store.askForAccessIfNeeded()   // First photo: the iOS prompt appears now.
                 } else {
@@ -184,10 +154,11 @@ struct ShootScreen: View {
     }
 
     /// If no photo has arrived 5 s after a press, say so in the shot log.
-    private func watchForPhoto(tapTime: CFTimeInterval, kind: String) {
+    private func watchForPhoto(tapTime: CFTimeInterval) {
+        pendingTaps.insert(tapTime)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-            if framesByTap.removeValue(forKey: tapTime) != nil {
-                ShotLog.shared.add("PHOTO MISSING: \(kind) press 5 s ago, no photo arrived")
+            if pendingTaps.remove(tapTime) != nil {
+                ShotLog.shared.add("PHOTO MISSING: press 5 s ago, no photo arrived")
             }
         }
     }
@@ -199,26 +170,11 @@ struct ShootScreen: View {
         }
     }
 
-    private var framedCopyAvailable: Bool {
-        guard let id = lastPhotoID else { return false }
-        return store.framedCopy(for: id) != nil
-    }
-
-    private func addFramedCopy() {
-        guard let id = lastPhotoID else { return }
-        Task {
-            let ok = await store.saveFramedCopyToPhotos(id: id)
-            showToast(ok ? "Framed photo added to Photos" : "Couldn't add it to Photos. Try again.")
-        }
-    }
-
     private var lastPhotoStatus: String {
         guard let id = lastPhotoID else {
             return lastImage == nil ? "" : "Not saved yet. See the message on the camera screen."
         }
-        if !store.isPending(id: id) {
-            return framedCopyAvailable ? "Full photo saved to Photos. Framed version kept in Klarity." : "Saved to Photos"
-        }
+        if !store.isPending(id: id) { return "Saved to Photos" }
         switch store.access {
         case .notAsked: return "Safe in Klarity. Waiting for Photos permission."
         case .denied: return "Safe in Klarity. Turn on Photos access to save it to Photos."
@@ -228,153 +184,117 @@ struct ShootScreen: View {
 
     // MARK: - Layout
 
-    private var topBar: some View {
-        HStack {
-            FlipOrBackButton(smart: smart, camera: camera, smartOn: smartOn)
-            Spacer()
-            Button { showSettings = true } label: {
-                Image(systemName: "ellipsis")
-                    .font(.title3.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-            .foregroundStyle(.white)
-            .accessibilityLabel("More")
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 56)
-    }
-
     private var viewfinder: some View {
-        ZStack {
-            CameraPreview(camera: camera)
-                .gesture(tapGesture)
-                .simultaneousGesture(pinchGesture)
-                .accessibilityLabel("Viewfinder")
-                .accessibilityHint("Tap anything to make it the shot. Pinch to zoom.")
+        GeometryReader { geo in
+            let map = ViewMapping(size: geo.size, mirrored: camera.position == .front)
+            ZStack {
+                CameraPreview(camera: camera)
+                    .gesture(tapGesture(map))
+                    .simultaneousGesture(pinchGesture)
+                    .accessibilityLabel("Camera view")
+                    .accessibilityHint("Tap something to make it the shot.")
 
-            if smartOn {
-                GuideOverlay(smart: smart, camera: camera, handsFree: handsFree)
-            }
-            if camera.shutterFlash {
-                Color.black.opacity(0.6).allowsHitTesting(false)
-            }
-            if let point = focusPoint {
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color.white, lineWidth: 1.5)
-                    .frame(width: 72, height: 72)
-                    .position(point)
-                    .allowsHitTesting(false)
-            }
-            VStack {
-                if let problem = store.problem {
-                    SaveBanner(problem: problem) {
-                        Task { await store.flush() }
+                if grid {
+                    ThirdsGrid().stroke(Color.white.opacity(0.35), lineWidth: 0.8).allowsHitTesting(false)
+                }
+                if smartOn {
+                    FindOverlay(find: find, mirrored: camera.position == .front)
+                }
+                if camera.shutterFlash {
+                    Color.black.opacity(0.6).allowsHitTesting(false)
+                }
+                if let point = focusPoint {
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Theme.ink, lineWidth: 1.5)
+                        .frame(width: 64, height: 64)
+                        .position(point)
+                        .allowsHitTesting(false)
+                }
+                VStack {
+                    HStack(alignment: .top) {
+                        if smartOn { BackButton(find: find) }
+                        Spacer()
                     }
-                    .padding(.top, 8)
+                    if let problem = store.problem {
+                        SaveBanner(problem: problem) {
+                            Task { await store.flush() }
+                        }
+                    }
+                    if let toast {
+                        Text(toast)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(.black.opacity(0.7), in: Capsule())
+                            .accessibilityAddTraits(.isStaticText)
+                    }
+                    Spacer()
                 }
-                if let toast {
-                    Text(toast)
-                        .font(.footnote.weight(.medium))
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.black.opacity(0.7), in: Capsule())
-                        .padding(.top, 8)
-                        .accessibilityAddTraits(.isStaticText)
-                }
-                Spacer()
-                OnlyWhilePicking(smart: smart, smartOn: smartOn) {
-                    lensButtons.padding(.bottom, 12)
-                }
+                .padding(12)
             }
-            .padding(.horizontal, 12)
         }
         .clipped()
     }
 
-    @ViewBuilder
-    private var dotsRow: some View {
-        if smartOn {
-            ShotPreviews(smart: smart)
-        } else {
-            Color.clear.frame(height: 92)
-        }
-    }
-
-    private var bottomBar: some View {
-        HStack {
-            Button { if lastImage != nil { showViewer = true } } label: {
-                Group {
-                    if let lastImage {
-                        Image(uiImage: lastImage).resizable().scaledToFill()
-                    } else {
-                        Color.white.opacity(0.08)
-                    }
-                }
-                .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.8), lineWidth: 1.5))
-            }
-            .accessibilityLabel(lastImage == nil ? "No photos yet" : "Last photo")
-
-            Spacer()
-            ShutterButton { tapTime in shoot(tapTime: tapTime) }
-            Spacer()
-
+    private var dock: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 6)
             if smartOn {
-                HandsFreeButton(isOn: $handsFree, smart: smart)
+                TipLine(find: find, coaching: coaching)
             } else {
-                Color.clear.frame(width: 56, height: 56)
+                Color.clear.frame(height: 24)
             }
-        }
-        .padding(.horizontal, 28)
-    }
-
-    private var lensButtons: some View {
-        let options = camera.lensOptions
-        let active = options.last(where: { camera.zoom >= $0.zoom - 0.05 }) ?? options.first
-        return HStack(spacing: 6) {
-            ForEach(options) { option in
-                let isActive = option == active
-                Button { camera.setZoom(option.zoom, smooth: !reduceMotion) } label: {
-                    Text(isActive ? zoomText(camera.zoom) : option.label)
-                        .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.75))
-                        .frame(minWidth: 40, minHeight: 40)
-                        .background(Theme.chipBackground, in: Circle())
+            Spacer(minLength: 6)
+            HStack {
+                lastPhotoButton
+                Spacer()
+                ShutterButton { tapTime in shoot(tapTime: tapTime) }
+                Spacer()
+                Button { showOptions = true } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 21, weight: .regular))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 46, height: 46)
                 }
-                .accessibilityLabel(option.spokenLabel)
-                .accessibilityAddTraits(isActive ? .isSelected : [])
+                .accessibilityLabel("Options")
             }
+            .padding(.horizontal, 26)
+            Spacer(minLength: 10)
         }
-        .padding(4)
-        .background(Color.black.opacity(0.25), in: Capsule())
-        .opacity(options.count > 1 ? 1 : 0)
+        .frame(maxWidth: .infinity)
     }
 
-    private func zoomText(_ zoom: CGFloat) -> String {
-        let rounded = (zoom * 10).rounded() / 10
-        return rounded.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(rounded))×" : String(format: "%.1f×", rounded)
+    private var lastPhotoButton: some View {
+        Button { if lastImage != nil { showViewer = true } } label: {
+            Group {
+                if let lastImage {
+                    Image(uiImage: lastImage).resizable().scaledToFill()
+                } else {
+                    Theme.soft
+                }
+            }
+            .frame(width: 46, height: 46)
+            .clipShape(Circle())
+            .phaseAnimator(reduceMotion ? [1.0] : [1.0, 1.25, 1.0], trigger: photoPop) { content, scale in
+                content.scaleEffect(scale)
+            } animation: { _ in .spring(response: 0.22, dampingFraction: 0.6) }
+        }
+        .frame(width: 46, height: 46)
+        .accessibilityLabel(lastImage == nil ? "No photos yet" : "Last photo")
     }
 
     // MARK: - Gestures
 
-    /// Tap. Picking: whatever you tap becomes the shot (and the camera focuses there).
-    /// Guiding: another subject becomes the shot; inside the frame focuses; anywhere else goes back.
-    private var tapGesture: some Gesture {
+    /// Tap: a dot or the frame becomes the shot; anything else becomes your own shot (and the
+    /// camera focuses there).
+    private func tapGesture(_ map: ViewMapping) -> some Gesture {
         SpatialTapGesture().onEnded { value in
-            if smartOn, let upright = camera.uprightPoint(fromLayerPoint: value.location) {
-                switch smart.tap(atUpright: upright, time: CACurrentMediaTime()) {
-                case .back:
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    return
-                case .picked:
-                    UISelectionFeedbackGenerator().selectionChanged()
-                case .focus:
-                    break
-                }
+            if smartOn {
+                let upright = map.upright(value.location)
+                if find.tap(atUpright: upright, time: CACurrentMediaTime()) { return }
             }
             camera.focus(atLayerPoint: value.location)
-            if smartOn { smart.userSetExposure() }   // Your exposure wins over face metering.
+            if smartOn { find.userSetExposure() }   // Your exposure wins over face metering.
             focusPoint = value.location
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 if focusPoint == value.location { focusPoint = nil }
@@ -385,16 +305,12 @@ struct ShootScreen: View {
     private var pinchGesture: some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                guard smart.mode == .pick || !smartOn else { return }   // The guide owns the zoom.
+                guard !smartOn || find.target == nil else { return }   // The guide owns the zoom.
                 if pinchStartZoom == nil { pinchStartZoom = camera.zoom }
-                lastPinch = CACurrentMediaTime()
                 let target = (pinchStartZoom ?? 1) * value.magnification
                 camera.setZoom(min(max(target, camera.minDisplayZoom), camera.maxDisplayZoom), smooth: false)
             }
-            .onEnded { _ in
-                pinchStartZoom = nil
-                lastPinch = CACurrentMediaTime()
-            }
+            .onEnded { _ in pinchStartZoom = nil }
     }
 
     private var cameraDenied: some View {
@@ -403,16 +319,59 @@ struct ShootScreen: View {
             Text("Klarity needs the camera")
                 .font(.title3.weight(.semibold))
             Text("Turn on camera access in Settings.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.dim)
             Button("Open Settings") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
             }
             .buttonStyle(.borderedProminent)
-            .tint(.white)
+            .tint(Theme.ink)
             .foregroundStyle(.black)
         }
+        .foregroundStyle(Theme.ink)
         .multilineTextAlignment(.center)
         .padding(32)
+    }
+}
+
+/// The one line of words under the camera.
+struct TipLine: View {
+    @ObservedObject var find: FindCamera
+    let coaching: Bool
+
+    var body: some View {
+        let text = coaching || find.aim?.ready == true ? find.tip : ""
+        Text(text)
+            .font(.body)
+            .foregroundStyle(Theme.ink)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 24)
+            .contentTransition(.opacity)
+            .animation(.easeOut(duration: 0.2), value: text)
+            .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// While aiming: an X to go back to the frames on offer.
+struct BackButton: View {
+    @ObservedObject var find: FindCamera
+
+    var body: some View {
+        if find.target != nil {
+            Button {
+                UISelectionFeedbackGenerator().selectionChanged()
+                find.cancelAim()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 40, height: 40)
+                    .background(.black.opacity(0.45), in: Circle())
+            }
+            .frame(width: 44, height: 44)
+            .accessibilityLabel("Back to the shots on offer")
+            .transition(.opacity)
+        }
     }
 }
 
@@ -468,18 +427,15 @@ struct SaveBanner: View {
     private func photos(_ n: Int) -> String { n == 1 ? "1 photo is" : "\(n) photos are" }
 }
 
-/// Full-screen view of the last photo (the framed version) with its save status.
+/// Full-screen view of the last photo with its save status.
 struct PhotoViewer: View {
     let image: UIImage?
     let status: String
-    /// The full original went to Photos and the framed version is kept in Klarity.
-    var framedCopyAvailable = false
-    var addFramedCopy: () -> Void = {}
     let close: () -> Void
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
+            Theme.background.ignoresSafeArea()
             if let image {
                 Image(uiImage: image)
                     .resizable()
@@ -503,17 +459,6 @@ struct PhotoViewer: View {
                 .accessibilityLabel("Close")
             }
             .padding()
-            if framedCopyAvailable {
-                VStack {
-                    Spacer()
-                    Button("Add framed photo to Photos", action: addFramedCopy)
-                        .font(.body.weight(.semibold))
-                        .buttonStyle(.borderedProminent)
-                        .tint(.white)
-                        .foregroundStyle(.black)
-                        .padding(.bottom, 32)
-                }
-            }
         }
     }
 }

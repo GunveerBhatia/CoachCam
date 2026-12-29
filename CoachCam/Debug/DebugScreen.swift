@@ -4,10 +4,9 @@ import SwiftUI
 /// frame rate and dropped frames, the camera's speed features, and the log, all shareable.
 struct DebugScreen: View {
     @ObservedObject var camera: CameraService
-    @ObservedObject var smart: SmartCamera
+    @ObservedObject var find: FindCamera
     @AppStorage(SettingsKey.smartCameraEnabled) private var smartOn = true
     @AppStorage(SettingsKey.framedWithRevert) private var framedWithRevert = true
-    @AppStorage(SettingsKey.guideEnabled) private var guideZoom = true
     @ObservedObject private var shotLog = ShotLog.shared
     @ObservedObject private var metrics = Metrics.shared
     @ObservedObject private var log = LogStore.shared
@@ -22,23 +21,14 @@ struct DebugScreen: View {
             }
 
             Section {
-                Toggle("Release 1 smart camera", isOn: $smartOn)
+                Toggle("Find the shot", isOn: $smartOn)
                 if smartOn {
-                    ForEach(smart.debugLines, id: \.self) { Text($0).font(.caption.monospaced()) }
+                    ForEach(find.debugLines, id: \.self) { Text($0).font(.caption.monospaced()) }
                 }
             } header: {
-                Text("Smart camera")
+                Text("Find the shot (new, untested on a phone)")
             } footer: {
-                Text("Off = a plain camera: no analysis, no frame, no hands-free, full photos only. Use it to tell camera bugs from smart-camera bugs.")
-            }
-
-            Section {
-                Toggle("Guide zooms with the lenses", isOn: $guideZoom)
-                Button("Show \"Follow the line\" again") { UserDefaults.standard.set(0, forKey: SettingsKey.guidesStarted) }
-            } header: {
-                Text("Pick › guide › lock (new, untested on a phone)")
-            } footer: {
-                Text("Off = the guide shows the frame and the line but never zooms (to tell tracking problems from zoom problems).")
+                Text("Off = a plain camera: no analysis, no frames, no guide, full photos only. Use it to tell camera bugs from Find-the-shot bugs.")
             }
 
             Section {

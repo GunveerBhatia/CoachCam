@@ -34,6 +34,7 @@ final class FrameAnalyzer {
     private let downscaler = FrameDownscaler()
     private var tick = 0
     private var landscapeScore = 0.0
+    private var sceneLabels: [String] = []
     private var previousGrid: [UInt8] = []
     private var previousTime: Double = 0
     private let humanRequest: VNDetectHumanRectanglesRequest = {
@@ -211,22 +212,20 @@ final class FrameAnalyzer {
                     candidates[i].contrast = abs(inner - ring)
                 }
                 candidates[i].luma = inner
-                if appearance {
-                    candidates[i].appearance = Appearance.signature(
-                        cells: luma.cells(inSensorRect: geometry.sensorRect(fromUpright: box), side: Appearance.side))
-                }
             }
         }
         observation.candidates = candidates
 
         if classifyNow {
             let labels = sceneRequest.results ?? []
+            sceneLabels = labels.filter { $0.confidence > 0.3 }.prefix(4).map(\.identifier)
             landscapeScore = labels
                 .filter { label in Self.landscapeWords.contains { label.identifier.lowercased().contains($0) } }
                 .map { Double($0.confidence) }
                 .max() ?? 0
         }
         observation.landscapeScore = landscapeScore
+        observation.sceneLabels = sceneLabels
         return observation
     }
 
