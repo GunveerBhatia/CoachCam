@@ -712,7 +712,7 @@ final class FindCamera: ObservableObject {
     private func find(token: Int, time: Double, zoom: CGFloat) {
         let input = finderInput(zoom: zoom)
         let all = ShotFinder.candidates(input)
-        let fresh = ShotFinder.choose(all)
+        let fresh = ShotFinder.choose(all, input: input)
         guard !fresh.isEmpty else {
             look.reset()
             if noOptionsSince == nil { noOptionsSince = time }

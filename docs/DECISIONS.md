@@ -144,3 +144,11 @@ The owner is asleep and asked not to be asked. Each entry: what, why, simplest o
   close-ups may come first only when clearly better (0.12) and the best one is always offered;
   never a cut face; subjects cut by the view's own edge count as cut in that photo. Tested on
   100 hurried views (whole view first 5 of 100) as well as the 25 framed photos.
+- After the Everyday user and Photographer rejected the second sheets (wide picks pulling in
+  clutter, faces losing to things): portraits are judged by face size, no whole-body reward for
+  someone near the camera, someone facing the camera is the view's main subject, close faces
+  restrict the first pick to frames of them (two stay together; the wide lens is allowed only
+  when they can't fit at 1×), food close-ups need a smaller margin (0.05) than dog/bed ones
+  (0.12), a frame about a lesser thing needs +0.08. Added 9 real unposed photos (COCO, CC BY)
+  to the fixtures; hurried views now let a person cut by the photo's edge continue into the
+  mirror. A cut passer-by is a cost, not a bar to the first pick.

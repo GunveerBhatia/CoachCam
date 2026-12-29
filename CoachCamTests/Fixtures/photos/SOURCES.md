@@ -36,3 +36,15 @@ No photos of the owner are stored in this repository.
 | `market.pgm` | A group of people are sitting outside an outdoor market. | http://farm9.staticflickr.com/8327/8395092894_bc8081f393_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000540414.jpg) | CC BY-SA 2.0 |
 | `kitchen.pgm` | A little girl sitting on a kitchen counter next to a plate of food. | http://farm4.staticflickr.com/3422/3941022247_9b39c55b5a_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000473406.jpg) | CC BY-SA 2.0 |
 | `skate.pgm` | A skateboarder performing a trick on a skateboard. | http://farm9.staticflickr.com/8029/7920294234_223ebd5544_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000365521.jpg) | CC BY-SA 2.0 |
+| `messy_baby_cake.pgm` | A baby in plaid shirt eating a frosted cake. | http://farm9.staticflickr.com/8030/8037209348_6491cf571e_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000321214.jpg) | CC BY 2.0 |
+| `messy_cake_cut.pgm` | Man cutting a cake on the table in the kitchen. | http://farm3.staticflickr.com/2728/4421878446_e5505c825a_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000570471.jpg) | CC BY-SA 2.0 |
+| `messy_control_room.pgm` | A man in a suit standing next to a control board and computer. | http://farm4.staticflickr.com/3179/2986591710_d76622fdf0_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000009483.jpg) | CC BY 2.0 |
+| `messy_gear_desk.pgm` | Several different pieces of electronic equipment and computers on a desk. | http://farm3.staticflickr.com/2797/4256603007_6fbbea22de_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000363840.jpg) | CC BY 2.0 |
+| `messy_lunch.pgm` | A cup with soda in front of a panini with a side of greens. | http://farm4.staticflickr.com/3372/3178812639_f6e31bec0b_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000311303.jpg) | CC BY 2.0 |
+| `messy_office.pgm` | A man sitting in front of a laptop computer in an office. | http://farm7.staticflickr.com/6144/5987177856_785814a990_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000013659.jpg) | CC BY 2.0 |
+| `messy_tv_room.pgm` | a cat laying on top of a chair in the living room | http://farm3.staticflickr.com/2585/3704586407_21804c6219_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000366141.jpg) | CC BY-SA 2.0 |
+| `messy_two_men.pgm` | A copse of men sitting next to each other at a table. | http://farm3.staticflickr.com/2710/4252543190_2e6b88828f_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000286553.jpg) | CC BY 2.0 |
+| `messy_workroom.pgm` | Kitchen utensils and appliances have been left unattended | http://farm7.staticflickr.com/6167/6180130159_ae0bf83d72_z.jpg (via COCO 2017 val, http://images.cocodataset.org/val2017/000000078266.jpg) | CC BY 2.0 |
+
+The `messy_` photos are unposed, cluttered scenes (an office, a desk full of gear, a lunch
+table, a baby with cake): the kind of view a hurried phone sees, not a photographer's framing.

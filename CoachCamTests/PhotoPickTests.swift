@@ -4,7 +4,7 @@ import XCTest
 
 private final class PhotoToken {}
 
-/// Freely licensed photos (Fixtures/photos/README.md) through the real ShotFinder, as if each
+/// Freely licensed photos (Fixtures/photos/SOURCES.md) through the real ShotFinder, as if each
 /// were the 0.5× camera view. The first pick must show the subject's whole shape with its
 /// surroundings, never a close-up or an accidental cut (the owner's blanket test, build 53).
 final class PhotoPickTests: XCTestCase {
@@ -70,7 +70,9 @@ final class PhotoPickTests: XCTestCase {
             for f in s.faces where f.intersects(first.rect) {
                 XCTAssertTrue(first.rect.contains(f), "\(s.name): the first pick cuts a face")
             }
-            for o in s.subjects where !o.isScene && o.kind != .person {
+            // Someone close to the camera comes first; framing them may crop the table in front.
+            let portrait = first.subjectKind == .person && !ShotFinder.bigFaces(Self.input(s)).isEmpty
+            for o in s.subjects where !o.isScene && o.kind != .person && !portrait {
                 let fits = o.box.width <= first.rect.width && o.box.height <= first.rect.height
                 if fits, case .cut = ShotFinder.fit(o.box, in: first.rect) {
                     XCTFail("\(s.name): the first pick cuts off part of a \(o.kind) that would fit")
@@ -152,8 +154,29 @@ final class PhotoPickTests: XCTestCase {
             for y in 0..<H { for x in 0..<W { px[y * W + x] = image.pixels[reflect(y - Y0, image.height) * image.width + reflect(x - X0, image.width)] } }
             let fx = CGFloat(X0) / CGFloat(W), fy = CGFloat(Y0) / CGFloat(H)
             func map(_ r: CGRect) -> CGRect { CGRect(x: fx + r.minX * k, y: fy + r.minY * k, width: r.width * k, height: r.height * k) }
-            let subs = s.subjects.map { o in o.isScene ? o : StableSubject(id: o.id, kind: o.kind, box: map(o.box), confidence: o.confidence, eyesOpen: nil, speed: 0) }
+            // Someone cut by the photo's edge carries on into their mirror image (one odd body, one box);
+            // a thing's mirror image reads as a second thing.
+            func spill(_ r: CGRect) -> CGRect {
+                var a = r
+                if r.minX < 0.01 { a = a.union(CGRect(x: -r.maxX, y: r.minY, width: r.maxX, height: r.height)) }
+                if r.maxX > 0.99 { a = a.union(CGRect(x: 1, y: r.minY, width: 1 - r.minX, height: r.height)) }
+                if r.minY < 0.01 { a = a.union(CGRect(x: a.minX, y: -r.maxY, width: a.width, height: r.maxY)) }
+                if r.maxY > 0.99 { a = a.union(CGRect(x: a.minX, y: 1, width: a.width, height: 1 - r.minY)) }
+                return a
+            }
+            func mapBox(_ r: CGRect) -> CGRect { map(spill(r)).intersection(CGRect(x: 0, y: 0, width: 1, height: 1)) }
+            let subs = s.subjects.map { o in o.isScene ? o : StableSubject(id: o.id, kind: o.kind, box: o.kind == .person ? mapBox(o.box) : map(o.box), confidence: o.confidence, eyesOpen: nil, speed: 0) }
             return (tag, LumaImage(width: W, height: H, pixels: px), subs, s.faces.map(map))
+        }
+    }
+
+    /// Unposed photos with people close to the camera: they're the photo. The baby with the
+    /// cake isn't a cake close-up; two people at a table aren't one of them alone.
+    func testPeopleCloseToTheCameraAreTheFirstPick() throws {
+        for s in try Self.scenes() where s.name == "messy_baby_cake" || s.name == "messy_two_men" {
+            let first = try XCTUnwrap(ShotFinder.options(Self.input(s)).first)
+            for f in s.faces { XCTAssertTrue(first.rect.contains(f), "\(s.name): every close face is in the first pick") }
+            XCTAssertEqual(first.subjectKind, .person, s.name)
         }
     }
 
