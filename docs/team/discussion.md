@@ -323,3 +323,24 @@ Only a real iPhone can prove: lock stability under hand shake at tele, lens-swit
 **Challenges**
 - **Image engineer:** "−/+ Highlights" names the slider, not the result. Klarity promises no explanation, so say what I'll see.
 - **iOS developer:** #3 is the message I'd read at the worst moment (a photo not saved). Add a unit test for the banner text with 1 and 3 photos.
+
+## Overnight review (Steps 1–3) — Tester
+
+**REJECT (three small fixes, then APPROVE).** I found no path where a wanted photo is lost. The best photo of a set is never in `discard`. Held photos aren't persisted, so a relaunch saves them all. Manual can't fire: `onAutoCapture` only runs inside a set, and switching to Manual ends it. The shutter calls `capturePhoto` before any Find work. I spotted no compile errors by reading, and the fixture byte sizes match their frame counts.
+
+Blocking:
+1. **Hold-back race.** ShootScreen.swift:187–192: `holdBack(id)` runs after `await preview.value`. A flush that's already running (from the previous shot) can save this photo to Photos in that gap, so "Save only the best" lets extras through. Fix: call `autoSet?.arrived` and `store.holdBack` right after `store.keep` returns, before any `await`.
+2. **A set gets stuck when storage is full.** ShootScreen.swift:181–194: if `keep` returns nil, the shot never gets an id. Its 5 s watcher was already cleared (:176), so the set never completes. Every held photo stays out of Photos until relaunch, while the viewer says "tap Retry" (Retry skips held photos). Fix: `if kept == nil { autoSet?.failed(tap: photo.timing.tap); finishSetIfComplete() }`, plus a test.
+3. **Largest text hides drawer rows.** OptionsDrawer.swift:94: fixed 550 pt height and no scroll. At AX5, Front camera, Share log and Settings fall off the bottom. Fix: wrap it in a ScrollView and use detents `[.medium, .large]`.
+
+Nice-to-haves:
+- The set's 8 s timeout is only checked on tracker frames (FindCamera.swift:458). A call or Siri stops the frames, and the stop square stays until pressed. Add a timer.
+- ShootScreen.swift:128 overwrites a set that's still waiting for photos. Finish the old set first.
+- Photos left out of a set are deleted at once. Keep them in a "Not kept" folder for 7 days.
+- VoiceOver can't pick a dot (FindOverlay.swift:47) or turn off a Darkroom area. Add named actions.
+- For a held photo, the viewer should say "Saved when the set ends".
+
+Challenge, **Photographer:** "best" means the score before the shot (`t.score`), so the subject frame almost always wins, even blurred or with eyes closed. Judge the real photo before discarding.
+Challenge, **Designer / Everyday user:** Auto is the default. The first press takes nothing until lined up, and a second press stops with no photo. If no photo has been taken yet, the stop press should take the whole view.
+
+Only a real iPhone proves: Ready within 3 s on 8 of 10 tries; matcher cost at 30 Hz with 4 places held (heat, dropped frames); drift at 4× and 8×; the one smooth zoom; click, haptic and silent switch together; Photos import after a hold-back; memory when Save copy renders a full-size 48 MP photo.

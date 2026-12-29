@@ -508,7 +508,7 @@ struct SaveBanner: View {
         case .accessDenied(let n):
             return "\(photos(n)) safe in Klarity. Photos access is off, so \(n == 1 ? "it isn't" : "they aren't") in Photos yet."
         case .photosFailed(let n, _):
-            return "Couldn't save \(photos(n)) to Photos. \(n == 1 ? "It's" : "They're") safe in Klarity."
+            return "Couldn't save \(n == 1 ? "1 photo" : "\(n) photos") to Photos. \(n == 1 ? "It's" : "They're") safe in Klarity."
         case .storageFailed(let message):
             return message
         }

@@ -19,7 +19,7 @@ struct OptionsDrawer: View {
                 .accessibilityHidden(true)
             row("Coaching", detail: "Tells you where to move", isOn: $coaching)
             row("Grid", detail: nil, isOn: $grid)
-            row("Sounds", detail: "The silent switch always wins", isOn: $sounds)
+            row("Sounds", detail: "Quiet when your phone is on silent", isOn: $sounds)
             row("Show the edit", detail: "Darkroom draws each change as it makes it", isOn: $showEdit)
             row("Save only the best", detail: "In Auto, keep the best of each set", isOn: $saveBestOnly)
             Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 6)

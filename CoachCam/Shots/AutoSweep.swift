@@ -30,7 +30,7 @@ enum AutoSweep {
         case .wide: what = "the whole place"
         case .subject: what = o.subjectKind == .person ? "the person" : "the subject"
         case .detail: what = "the detail"
-        case .light: what = "the light"
+        case .light: what = "the best light"
         }
         if count == 1 { return "Now \(what)" }
         if index == 0 { return "First, \(what)" }

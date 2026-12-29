@@ -116,7 +116,7 @@ struct DarkroomView: View {
     private var caption: String {
         if playing != nil { return "Tap to skip" }
         if holding { return "Original" }
-        return session.off.isEmpty ? "Tap an area to turn its edit off · hold to compare" : "\(session.off.count) off · tap again to turn back on"
+        return session.off.isEmpty ? "Tap an area to turn its edit off · hold to compare" : "\(session.off.count) \(session.off.count == 1 ? "edit" : "edits") off. Tap to bring back."
     }
 
     // MARK: The show

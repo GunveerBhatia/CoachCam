@@ -29,7 +29,7 @@ final class AutoSweepTests: XCTestCase {
         let plan = [o(1, .wide, score: 1), o(2, .subject, score: 1), o(3, .light, score: 1)]
         XCTAssertEqual(AutoSweep.words(for: plan[0], index: 0, count: 3), "First, the whole place")
         XCTAssertEqual(AutoSweep.words(for: plan[1], index: 1, count: 3), "Now the person")
-        XCTAssertEqual(AutoSweep.words(for: plan[2], index: 2, count: 3), "Last, the light")
+        XCTAssertEqual(AutoSweep.words(for: plan[2], index: 2, count: 3), "Last, the best light")
     }
 
     func testShootsOnlyWhenReadyAndSteady() {

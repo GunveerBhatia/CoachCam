@@ -32,7 +32,7 @@ struct AimGuide {
         case tiltUp = "Tilt up"
         case tiltDown = "Tilt down"
         case holdThere = "Hold it there"
-        case centre = "Centre the dot"
+        case centre = "Put the dot in the circle"
         case ready = "Ready"
     }
 

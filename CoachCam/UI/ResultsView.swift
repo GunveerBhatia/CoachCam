@@ -126,7 +126,7 @@ struct ResultsView: View {
                 .disabled(!session.ready)
                 .accessibilityHint("Shows the light edits it would make, one area at a time")
                 Button { Task { await save() } } label: {
-                    Text(saving ? "Saving…" : "Save copy")
+                    Text(saving ? "Saving…" : "Save")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Theme.background)
                         .frame(maxWidth: .infinity, minHeight: 50)

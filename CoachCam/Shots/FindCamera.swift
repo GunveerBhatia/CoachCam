@@ -585,11 +585,12 @@ final class FindCamera: ObservableObject {
         if let s = sweep, s.index < s.plan.count, now < s.wordsUntil || aim == nil {
             text = AutoSweep.words(for: s.plan[s.index], index: s.index, count: s.plan.count)
         } else if let aim {
-            text = aim.cue.rawValue
+            text = aim.cue == .ready ? (sweep != nil ? "Ready. Hold still." : "Ready. Press the button.") : aim.cue.rawValue
         } else if !options.isEmpty {
             let n = AutoSweep.plan(options).count
-            let hint = autoMode ? (n == 1 ? "1 shot here. Press once." : "\(n) shots here. Press once.") : "Tap a dot, or shoot your own"
-            text = coaching ? (modelTip ?? hint) : hint
+            let hint = autoMode ? (n == 1 ? "1 shot here. Press once." : "\(n) shots here. Press once.") : "Tap a dot, or just press"
+            // Auto always says to press; the model's tip is for Manual.
+            text = coaching && !autoMode ? (modelTip ?? hint) : hint
         } else if let since = noOptionsSince, CACurrentMediaTime() - since > 1.5 {
             text = "Tap what you want to shoot"
         } else {

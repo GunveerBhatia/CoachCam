@@ -21,7 +21,7 @@ struct AreaEdit: Equatable, Identifiable {
         case .calmHighlights: return "− Highlights"
         case .liftSubject: return "+ Light"
         case .glow: return "+ Glow"
-        case .deepenEdges: return "− Edges"
+        case .deepenEdges: return "− Exposure"
         case .deepenShadows: return "− Shadows"
         case .clarity: return "+ Clarity"
         }
