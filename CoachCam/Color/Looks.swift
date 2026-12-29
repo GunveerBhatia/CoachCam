@@ -74,7 +74,7 @@ enum LookRecipe {
         case .dusk:
             p.warmth = -0.035
             p.tint = 0.02
-            p.exposure -= 0.45   // Evening.
+            p.exposure -= skin ? 0.35 : 0.45   // Evening; a face stays readable.
             p.contrast = 1.08
             p.highlights = min(p.highlights, 0.8)
         case .linen:
@@ -94,7 +94,7 @@ enum LookRecipe {
             p.contrast = 1.06
             p.exposure -= 0.25   // Deep and cool.
         case .bloom:
-            p.exposure += 0.4
+            p.exposure += skin ? 0.35 : 0.4   // Airy, without blowing out cheeks.
             p.contrast = 0.95
             p.highlights = min(p.highlights, 0.85)
             p.vibrance = 0.28
@@ -108,6 +108,8 @@ enum LookRecipe {
             p.vibrance = min(p.vibrance, 0.3)   // Core Image's vibrance already spares skin.
             p.saturation = min(max(p.saturation, 0.9), 1.0)
         }
+        // Never more than half a stop either way, fix and look together.
+        p.exposure = max(-0.5, min(0.5, p.exposure))
         // Already very colourful: don't push it further.
         if s.saturation > 0.35 { p.vibrance = min(p.vibrance, 0.05) }
         // Never crush: no extra contrast on a photo that already has deep blacks.

@@ -111,3 +111,8 @@ The owner is asleep and asked not to be asked. Each entry: what, why, simplest o
   and warmth is capped on skin. They now also differ in brightness: Ember +0.25 stops (warm
   glow), Tide −0.25 (deep, cool), Dusk −0.45 (evening), Bloom +0.4 (airy). Brightness doesn't
   move skin hue.
+- **Photographer re-review 2:** Dusk −0.45 and Bloom +0.4 were too strong on a face. With skin,
+  Dusk is now −0.35 and Bloom +0.35. The total exposure change (fix + look) is capped at ±0.5
+  stop. Tide stays −0.25 rather than the suggested −0.10: at −0.10, Clean and Tide fall under the
+  ΔE 3 test on a portrait (they measured 1.74 apart with no brightness gap). The test now logs
+  every pair's ΔE (LOOK-DELTA-E) for later tuning.

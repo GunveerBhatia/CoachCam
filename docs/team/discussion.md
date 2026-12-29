@@ -385,3 +385,11 @@ Read 469e500, 50d32d8, c96c551, f416f0e. No compile error spotted by reading.
 - Photographer: REJECT — blocker 2's test is missing. No test proves the looks differ by mean ΔE 3 or more per pair on a portrait grid, and the skin warmth clamp (Looks.swift:104) still squeezes them. Add the test to LooksAndDarkroomTests.swift.
 
 New, not blocking: a face plus body gives two "+ Light" labels and two same-named VoiceOver actions (DarkroomPlan.swift:127–129). Name the second one "+ Light (body)" or merge the two.
+
+## Photographer re-review 2
+
+**REJECT, small fix needed.** The ΔE test and the held place are good. Ember +0.25 and Velvet/Linen are fine. Problem: every offset adds on top of the base fix (0 for mean luma 0.30–0.55), so a well-exposed portrait gets the full offset.
+- **Dusk −0.45** with highlights 0.8 and contrast 1.08 leaves a face half a stop under and muddy. Use −0.30 when skin > 0.03. Keep −0.45 for places.
+- **Bloom +0.4** on a portrait at luma 0.50 blows the cheeks. Use +0.30.
+- **Tide:** use −0.10 with skin. With skin, both warmths clamp to −0.03, so Tide and Dusk differ mostly in brightness and tint. A wider brightness gap keeps the ΔE test passing.
+Re-run LookDifferenceTests. **Image engineer:** clamp total exposure (base + look) to ±0.5.

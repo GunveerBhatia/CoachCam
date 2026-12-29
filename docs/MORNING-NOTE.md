@@ -23,6 +23,7 @@
   Auto/Manual, last photo, shutter, options drawer.
 - **8 looks** (Clean, Ember, Velvet, Dusk, Linen, Noir, Tide, Bloom). Tap the last photo,
   swipe the photo or tap a look; a strength slider; hold for the original. Best fit first.
+  A test checks every two looks differ visibly (ΔE ≥ 3) while skin keeps its hue.
 - **Darkroom.** It finds the light, the subject, bright spots and the foreground, then makes
   3–5 soft local edits, each drawn as a scribble over the real area with a label. Tap to skip,
   tap an area to turn its edit off, Refresh for a different edit (earlier ones in the dots).
@@ -36,6 +37,9 @@
 - An edited copy loses the photo's location and camera details.
 - The Darkroom's subject finding uses Vision's "attention" map; on busy scenes it may pick
   the wrong thing.
+
+- CI had no free Mac for hours tonight; the build now runs on the macos-15 runner (Xcode 26).
+  Nothing in the app changed for that.
 
 **Not done:** Step 4 (Pass the phone): Steps 1–3 need your phone test first.
 

@@ -120,6 +120,7 @@ final class LookDifferenceTests: XCTestCase {
                 let a = rendered[looks[i]]!, b = rendered[looks[j]]!
                 var total = 0.0
                 for k in 0..<a.count { total += deltaE(lab(a, k), lab(b, k)) }
+                print(String(format: "LOOK-DELTA-E %@-%@ %.2f", looks[i].rawValue, looks[j].rawValue, total / Double(a.count)))
                 XCTAssertGreaterThanOrEqual(total / Double(a.count), 3, "\(looks[i]) vs \(looks[j])")
             }
         }
