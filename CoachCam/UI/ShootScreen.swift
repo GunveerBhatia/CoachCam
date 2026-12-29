@@ -122,13 +122,19 @@ struct ShootScreen: View {
     /// Your shutter press (button, volume or Camera Control). Auto with shots on offer starts
     /// (or stops) the set; otherwise the whole view, right away.
     private func shoot(tapTime: CFTimeInterval) {
-        if smartOn {
+        // A set still waiting for its last photos: this press is just a photo.
+        if smartOn, autoSet == nil || find.setRunning {
             switch find.shutterPressed(time: tapTime) {
             case .startedSet:
                 autoSet = AutoSet(saveBestOnly: saveBestOnly)
                 UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.7)
                 return
             case .stoppedSet:
+                // Stopped before it took anything: the press still takes a photo.
+                if autoSet?.shots.isEmpty ?? true {
+                    autoSet = nil
+                    break
+                }
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred()
                 return
             case .photo:
@@ -179,6 +185,15 @@ struct ShootScreen: View {
                     ImageUtil.thumbnail(from: data, maxPixelSize: 2400)
                 }
                 let kept = await store.keep(data, fileExtension: photo.fileExtension, timing: photo.timing, frame: nil)
+                // Part of an Auto set: hold it back right away (before any other wait), so a save
+                // already running can't send it to Photos early.
+                var inSet = false
+                if let id = kept?.id, autoSet?.arrived(tap: photo.timing.tap, id: id) == true {
+                    inSet = true
+                    if autoSet?.saveBestOnly == true { store.holdBack(id) }
+                } else if kept == nil {
+                    autoSet?.failed(tap: photo.timing.tap)   // Held in memory; it goes to Photos on its own.
+                }
                 ShotLog.shared.add(String(format: "PHOTO #%d arrived %.2f s after the tap · %@", photo.timing.number,
                                           CACurrentMediaTime() - photo.timing.tap,
                                           kept.map { "kept safely (\($0.url.lastPathComponent))" } ?? "NOT written to storage — held in memory, Retry banner shown"))
@@ -188,10 +203,7 @@ struct ShootScreen: View {
                 lastData = data
                 lastPhotoID = kept?.id
                 photoPop += 1
-                if let id = kept?.id, autoSet?.arrived(tap: photo.timing.tap, id: id) == true {
-                    if autoSet?.saveBestOnly == true { store.holdBack(id) }
-                    finishSetIfComplete()
-                }
+                if inSet || kept == nil { finishSetIfComplete() }
                 if store.access == .notAsked {
                     await store.askForAccessIfNeeded()   // First photo: the iOS prompt appears now.
                 } else {

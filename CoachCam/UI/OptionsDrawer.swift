@@ -14,36 +14,38 @@ struct OptionsDrawer: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 0) {
-            Capsule().fill(Color(white: 0.35)).frame(width: 36, height: 4).padding(.top, 10).padding(.bottom, 14)
-                .accessibilityHidden(true)
-            row("Coaching", detail: "Tells you where to move", isOn: $coaching)
-            row("Grid", detail: nil, isOn: $grid)
-            row("Sounds", detail: "Quiet when your phone is on silent", isOn: $sounds)
-            row("Show the edit", detail: "Darkroom draws each change as it makes it", isOn: $showEdit)
-            row("Save only the best", detail: "In Auto, keep the best of each set", isOn: $saveBestOnly)
-            Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 6)
-            Button {
-                UISelectionFeedbackGenerator().selectionChanged()
-                find.cancelAim()
-                camera.flipCamera()
-                find.cameraChanged()
-                dismiss()
-            } label: {
-                rowLabel(camera.position == .back ? "Front camera" : "Back camera", systemImage: "arrow.triangle.2.circlepath")
+        ScrollView {
+            VStack(spacing: 0) {
+                Capsule().fill(Color(white: 0.35)).frame(width: 36, height: 4).padding(.top, 10).padding(.bottom, 14)
+                    .accessibilityHidden(true)
+                row("Coaching", detail: "Tells you where to move", isOn: $coaching)
+                row("Grid", detail: nil, isOn: $grid)
+                row("Sounds", detail: "Quiet when your phone is on silent", isOn: $sounds)
+                row("Show the edit", detail: "Darkroom draws each change as it makes it", isOn: $showEdit)
+                row("Save only the best", detail: "In Auto, keep the best of each set", isOn: $saveBestOnly)
+                Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 6)
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    find.cancelAim()
+                    camera.flipCamera()
+                    find.cameraChanged()
+                    dismiss()
+                } label: {
+                    rowLabel(camera.position == .back ? "Front camera" : "Back camera", systemImage: "arrow.triangle.2.circlepath")
+                }
+                ShareLink(item: shotLog.text, subject: Text("Klarity log")) {
+                    rowLabel("Share log", systemImage: "square.and.arrow.up")
+                }
+                Button(action: openSettings) {
+                    rowLabel("Settings", systemImage: "gearshape")
+                }
             }
-            ShareLink(item: shotLog.text, subject: Text("Klarity log")) {
-                rowLabel("Share log", systemImage: "square.and.arrow.up")
-            }
-            Button(action: openSettings) {
-                rowLabel("Settings", systemImage: "gearshape")
-            }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 26)
         }
-        .padding(.horizontal, 26)
+        .scrollBounceBehavior(.basedOnSize)
         .foregroundStyle(Theme.ink)
         .tint(Theme.ink)
-        .presentationDetents([.height(550)])
+        .presentationDetents([.height(550), .large])
         .presentationBackground(Theme.sheet)
         .presentationCornerRadius(26)
         .sensoryFeedback(.selection, trigger: coaching)
