@@ -330,10 +330,13 @@ struct ShotPlanner {
                 continue
             }
             let taken = Set(shot.memberIDs + members.map(\.id))
+            // Nearest of its kind, within 1.5 of its size of where it was last seen (it may have
+            // walked on while the tracker briefly missed it).
+            let reach = 1.5 * max(old.box.width, old.box.height)
             guard let heir = subjects
                 .filter({ $0.kind == old.kind && !$0.isScene && !taken.contains($0.id) })
-                .max(by: { $0.box.iou(old.box) < $1.box.iou(old.box) }),
-                  heir.box.iou(old.box) > 0.3 else { return nil }
+                .min(by: { $0.box.center.distance(to: old.box.center) < $1.box.center.distance(to: old.box.center) }),
+                  heir.box.center.distance(to: old.box.center) <= reach else { return nil }
             members.append(heir)
         }
         guard !members.isEmpty else { return nil }

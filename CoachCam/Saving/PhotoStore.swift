@@ -225,7 +225,16 @@ final class PhotoStore: ObservableObject {
         var errorDescription: String? { "The saved file didn't match the photo." }
     }
 
-    nonisolated static func newFileName(fileExtension: String, date: Date = Date()) -> String {
+    /// Names sort in the order photos were taken, even two in the same millisecond.
+    private nonisolated static let nameLock = NSLock()
+    private nonisolated(unsafe) static var lastNameMillis: Int64 = 0
+
+    nonisolated static func newFileName(fileExtension: String, date requested: Date = Date()) -> String {
+        nameLock.lock()
+        let millis = max(Int64((requested.timeIntervalSince1970 * 1000).rounded(.down)), lastNameMillis + 1)
+        lastNameMillis = millis
+        nameLock.unlock()
+        let date = Date(timeIntervalSince1970: Double(millis) / 1000 + 0.0001)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd_HHmmss_SSS"
