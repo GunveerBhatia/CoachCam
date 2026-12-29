@@ -8,7 +8,7 @@ private final class PhotoToken {}
 /// were the 0.5× camera view. The first pick must show the subject's whole shape with its
 /// surroundings, never a close-up or an accidental cut (the owner's blanket test, build 53).
 final class PhotoPickTests: XCTestCase {
-    static let lenses: [CGFloat] = [0.5, 1, 1.4, 2, 3, 4, 8]
+    static let lenses: [CGFloat] = [0.5, 0.7, 1, 1.4, 2, 3, 4, 8]
 
     struct Scene {
         var name: String
@@ -60,8 +60,16 @@ final class PhotoPickTests: XCTestCase {
             let picks = ShotFinder.options(Self.input(s))
             let first = try XCTUnwrap(picks.first, "\(s.name): no shot")
             for line in ShotFinder.explain(picks) { print("PICK-PHOTO \(s.name) \(line)") }
-            XCTAssertNotEqual(first.kind, .detail, "\(s.name): a close-up is never the first pick")
             XCTAssertNotEqual(first.kind, .light, "\(s.name): the light is another option, not the first")
+            if first.kind == .detail {
+                // Only a clearly better (intentional) close-up comes first.
+                let others = picks.filter { $0.kind != .detail && $0.kind != .light }
+                let bestOther = others.map { $0.score - (ShotFinder.isWholeView($0) ? ShotFinder.wholeViewMargin : 0) }.max() ?? 0
+                XCTAssertGreaterThanOrEqual(first.score - ShotFinder.closeUpMargin, bestOther - 0.001, "\(s.name): close-up first only when clearly better")
+            }
+            for f in s.faces where f.intersects(first.rect) {
+                XCTAssertTrue(first.rect.contains(f), "\(s.name): the first pick cuts a face")
+            }
             for o in s.subjects where !o.isScene && o.kind != .person {
                 let fits = o.box.width <= first.rect.width && o.box.height <= first.rect.height
                 if fits, case .cut = ShotFinder.fit(o.box, in: first.rect) {
@@ -90,6 +98,69 @@ final class PhotoPickTests: XCTestCase {
             if let id = first.subjectID, let subject = s.subjects.first(where: { $0.id == id }) {
                 XCTAssertFalse(ShotFinder.isLightSource(subject, input: Self.input(s)), "\(s.name): the lamp/window was the subject")
             }
+        }
+    }
+
+    /// The owner's notes on the build A sheets: the child's face whole with her shoulders (not a
+    /// window-topped headshot); the woman facing the camera is the pizza photo's subject.
+    func testOwnerNotesKitchenAndPizza() throws {
+        for s in try Self.scenes() where s.name == "kitchen" || s.name == "pizza" {
+            let first = try XCTUnwrap(ShotFinder.options(Self.input(s)).first)
+            let face = try XCTUnwrap(s.faces.first)
+            XCTAssertTrue(first.rect.contains(face), "\(s.name): the face is whole")
+            let eyes = (face.minY + face.height * 0.4 - first.rect.minY) / first.rect.height
+            XCTAssertLessThan(eyes, 0.5, "\(s.name): eyes in the upper half")
+            XCTAssertEqual(first.subjectKind, .person, "\(s.name): the person is the subject")
+        }
+    }
+
+    /// The whole view only wins when it's clearly the best: on hurried, unframed views (each
+    /// photo inside a wider view, off-centre, with more of the place around it) a framed shot
+    /// wins almost every time, and never cuts a face.
+    func testOnHurriedViewsTheWholeViewRarelyWins() throws {
+        var whole = 0, total = 0
+        for s in try Self.scenes() {
+            for v in Self.hurried(s) {
+                let picks = ShotFinder.options(ShotFinder.Input(subjects: v.subjects, landscape: s.landscape, image: v.image,
+                                                                zoom: 0.5, lenses: Self.lenses, faces: v.faces))
+                guard let first = picks.first else { continue }
+                total += 1
+                if ShotFinder.isWholeView(first) { whole += 1 }
+                for f in v.faces where f.intersects(first.rect) {
+                    XCTAssertTrue(first.rect.contains(f), "\(s.name) hurried: cuts a face")
+                }
+                print("PICK-HURRIED \(s.name)-\(v.tag) " + (ShotFinder.explain(Array(picks.prefix(1))).first ?? ""))
+            }
+        }
+        XCTAssertGreaterThan(total, 80)
+        XCTAssertLessThanOrEqual(Double(whole) / Double(total), 0.15, "whole view first in \(whole) of \(total)")
+    }
+
+    /// Each photo placed inside a wider, hurried view: it fills 65% of it, off-centre, and the
+    /// rest is more of the same place (mirrored from its edges: real clutter, nothing marked).
+    static func hurried(_ s: Scene) -> [(tag: String, image: LumaImage, subjects: [StableSubject], faces: [CGRect])] {
+        let k: CGFloat = 0.65
+        let image = s.image
+        return [("tl", 0.04, 0.06), ("br", 0.31, 0.29), ("tr", 0.30, 0.03), ("ml", 0.02, 0.18)].map { (tag: String, ox: CGFloat, oy: CGFloat) in
+            let W = Int(CGFloat(image.width) / k), H = Int(CGFloat(image.height) / k)
+            let X0 = Int(ox * CGFloat(W)), Y0 = Int(oy * CGFloat(H))
+            func reflect(_ v: Int, _ n: Int) -> Int {
+                let p = 2 * n, u = ((v % p) + p) % p
+                return u < n ? u : p - 1 - u
+            }
+            var px = [Float](repeating: 0, count: W * H)
+            for y in 0..<H { for x in 0..<W { px[y * W + x] = image.pixels[reflect(y - Y0, image.height) * image.width + reflect(x - X0, image.width)] } }
+            let fx = CGFloat(X0) / CGFloat(W), fy = CGFloat(Y0) / CGFloat(H)
+            func map(_ r: CGRect) -> CGRect { CGRect(x: fx + r.minX * k, y: fy + r.minY * k, width: r.width * k, height: r.height * k) }
+            let subs = s.subjects.map { o in o.isScene ? o : StableSubject(id: o.id, kind: o.kind, box: map(o.box), confidence: o.confidence, eyesOpen: nil, speed: 0) }
+            return (tag, LumaImage(width: W, height: H, pixels: px), subs, s.faces.map(map))
+        }
+    }
+
+    /// A strong close-up is offered as another option (the owner liked build 53's bus close-up).
+    func testAStrongCloseUpIsOffered() throws {
+        for s in try Self.scenes() where s.name == "nightstreet" {
+            XCTAssertTrue(ShotFinder.options(Self.input(s)).contains { $0.kind == .detail }, "the bus close-up is on offer")
         }
     }
 

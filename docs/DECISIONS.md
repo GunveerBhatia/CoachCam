@@ -139,3 +139,8 @@ The owner is asleep and asked not to be asked. Each entry: what, why, simplest o
   first time the library opens). A photo already in Photos is deleted with iOS's own prompt only.
 - A press before anything is found waits up to 3 s, then starts the set with the whole view.
 - The set runs on its own 0.25 s clock so it never hangs when camera frames slow (heat).
+- Owner's sheet notes (Build A): the whole view needs a 0.1 margin over the best framed shot;
+  a 0.7× lens (a crop of the ultra-wide) gives framed options for things too big for 1×;
+  close-ups may come first only when clearly better (0.12) and the best one is always offered;
+  never a cut face; subjects cut by the view's own edge count as cut in that photo. Tested on
+  100 hurried views (whole view first 5 of 100) as well as the 25 framed photos.

@@ -89,6 +89,8 @@ final class FindCamera: ObservableObject {
         var angle = SetPlanner.AngleTrigger()
         var cue = ""
         var step: SetPlanner.Step { SetPlanner.steps[min(index, SetPlanner.steps.count - 1)] }
+        /// The first try at a shot gets 8 s; each easier one 4 s (a set never drags on).
+        var timeout: Double { easier == 0 ? FindCamera.sweepShotTimeout : FindCamera.sweepShotTimeout / 2 }
     }
     /// Auto: pressed before anything was found; starts as soon as it is.
     private var setPending = false
@@ -218,6 +220,8 @@ final class FindCamera: ObservableObject {
     /// The camera switched (front/back): start looking again.
     func cameraChanged() {
         if sweep != nil { finishSweep(reason: "camera switched") }
+        cancelPendingSet(reason: "camera switched")
+        chosen = nil   // Subject numbers start again on the other camera.
         if target != nil { endAim(reason: "camera switched", zoomOut: false) }
         stabilizer = SubjectStabilizer()
         clearLook(reason: "camera switched")
@@ -332,7 +336,7 @@ final class FindCamera: ObservableObject {
         guard let s = sweep, time >= s.pausedUntil else { return }
         if s.wholeView {
             sweepWholeView(time: time)
-        } else if time - s.targetStart > Self.sweepShotTimeout {
+        } else if time - s.targetStart > s.timeout {
             easierSweepShot(time: time)
         }
     }
@@ -412,7 +416,14 @@ final class FindCamera: ObservableObject {
         let fresh = ShotFinder.candidates(finderInput(zoom: camera.zoom))
         var o = SetPlanner.frame(for: step, subject: s.subject, candidates: fresh, easier: s.easier)
         // You tapped something it hadn't detected: that frame is the subject shot.
-        if s.subject == nil, let mine = s.chosen, mine.notes == "your own", step == .subject, s.easier == 0 { o = mine }
+        if s.subject == nil, let mine = s.chosen, mine.notes == "your own", s.easier == 0 {
+            if step == .subject { o = mine }
+            // Its detail: the middle of what you tapped, at twice the lens.
+            if step == .detail, mine.lens * 2 <= (lensChoices(camera).last ?? mine.lens) + 0.01 {
+                let r = mine.rect.insetBy(dx: mine.rect.width / 4, dy: mine.rect.height / 4)
+                o = ShotOption(kind: .detail, rect: r, lens: mine.lens * 2, score: mine.score, notes: "your own, closer")
+            }
+        }
         // The whole view is already lined up at the widest zoom: no frame to follow.
         if let f = o, f.rect.width >= 0.999 { o = nil }
         s.targetStart = time
@@ -459,7 +470,7 @@ final class FindCamera: ObservableObject {
             go = s.angle.update(time: time, turnX: m.turnX, turnY: m.turnY, rotationRate: m.rotationRate)
         } else {
             go = s.trigger.update(ready: true, rotationRate: m.rotationRate, time: time)
-                || time - s.targetStart > Self.sweepShotTimeout
+                || time - s.targetStart > s.timeout
         }
         sweep = s
         if go { sweepShoot(time: time) }
@@ -510,7 +521,7 @@ final class FindCamera: ObservableObject {
     private func easierSweepShot(time: Double) {
         guard var s = sweep else { return }
         s.easier += 1
-        shotLog.add("  not lined up in \(Int(Self.sweepShotTimeout)) s: trying an easier \(s.step.rawValue) shot")
+        shotLog.add("  not lined up in \(Int(s.timeout)) s: trying an easier \(s.step.rawValue) shot")
         sweep = s
         aim = nil
         guide = nil
@@ -622,7 +633,7 @@ final class FindCamera: ObservableObject {
                                     subjectOK: subjectOK, time: u.time) {
                     sweep = s
                     sweepShoot(time: u.time)
-                } else if u.time - s.targetStart > Self.sweepShotTimeout {
+                } else if u.time - s.targetStart > s.timeout {
                     sweep = s
                     easierSweepShot(time: u.time)
                 } else {
@@ -859,7 +870,10 @@ final class FindCamera: ObservableObject {
     private func lensChoices(_ camera: CameraService) -> [CGFloat] {
         let maxZoom = camera.maxGuideZoom
         var list: [CGFloat] = camera.position == .front ? [1, 1.5] : [1, 1.4, 2, 3, 4, 8]
-        if camera.position != .front, camera.minDisplayZoom < 0.99 { list.insert(camera.minDisplayZoom, at: 0) }
+        // The ultra-wide itself, and 0.7× (a framed crop of it, for things too big for 1×).
+        if camera.position != .front, camera.minDisplayZoom < 0.99 {
+            list.insert(contentsOf: camera.minDisplayZoom < 0.69 ? [camera.minDisplayZoom, 0.7] : [camera.minDisplayZoom], at: 0)
+        }
         return list.filter { $0 <= maxZoom + 0.01 }
     }
 

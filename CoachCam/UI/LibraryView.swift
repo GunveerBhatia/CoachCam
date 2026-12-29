@@ -44,7 +44,8 @@ final class LibraryLoader: ObservableObject {
 
     /// Whether a photo can be shown (in the app, or in Photos and readable).
     func available(_ e: LibraryIndex.Entry) -> Bool {
-        store.fileURL(for: e.id) != nil || e.assetID.map(alive.contains) ?? false
+        // `asset` is cached: a photo that got its Photos item after the library opened stays.
+        store.fileURL(for: e.id) != nil || e.assetID.map(alive.contains) ?? false || asset(e) != nil
     }
 
     /// Drops photos that are gone everywhere (deleted in the Photos app).
@@ -361,6 +362,11 @@ struct LibraryView: View {
 
     private func deleteCurrent() async {
         guard let c = current, let i = entries.firstIndex(of: c) else { return }
+        // Checked again on confirm: a save may have started while the question was open.
+        if store.heldBack.contains(c.id) || store.isSaving && store.fileURL(for: c.id) != nil {
+            flash("Still saving. Try again in a moment.")
+            return
+        }
         let next = entries.indices.contains(i + 1) ? entries[i + 1].id : (i > 0 ? entries[i - 1].id : nil)
         if await loader.delete(c) {
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
@@ -441,6 +447,11 @@ private struct ZoomablePhoto: View {
                             withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { reset() }
                         } else {
                             zoomed = true
+                            // Pinched out part way: pull the photo back so no edge shows.
+                            let mx = (scale - 1) * geo.size.width / 2, my = (scale - 1) * geo.size.height / 2
+                            let clamped = CGSize(width: min(max(offset.width, -mx), mx), height: min(max(offset.height, -my), my))
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { offset = clamped }
+                            lastOffset = clamped
                         }
                     }
             )

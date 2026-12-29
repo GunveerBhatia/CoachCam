@@ -96,13 +96,8 @@ struct LookSession {
 
     /// The model answered (or there's no model): show now, if it's still the same look.
     mutating func ready(token t: Int, time: Double? = nil) -> Action {
-        guard case .finding(let current, let deadline) = phase, current == t else { return .none }
-        // A hard deadline: an answer after it doesn't change the result (the rules' is shown).
-        if let time, time > deadline + 0.05 {
-            phase = .shown
-            awaySince = nil
-            return .show(token: t)
-        }
+        // (Whether the answer may change the result is `inTime`; either way it's shown now.)
+        guard case .finding(let current, _) = phase, current == t else { return .none }
         phase = .shown
         awaySince = nil
         return .show(token: t)

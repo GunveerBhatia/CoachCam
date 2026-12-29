@@ -326,6 +326,8 @@ final class PhotoStore: ObservableObject {
         isSaving = true
         var lastError: String?
         for photo in pending where !heldBack.contains(photo.id) {
+            // Deleted in the library while this loop ran: nothing to save.
+            guard pending.contains(where: { $0.id == photo.id }) else { continue }
             do {
                 try await save(photo)
             } catch {

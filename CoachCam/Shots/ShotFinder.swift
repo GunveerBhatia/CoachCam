@@ -147,6 +147,19 @@ enum ShotFinder {
         var penalty = 0.0
         var score0 = 0.0   // Bonuses found along the way.
 
+        // Never cut a face: any face partly in the frame, or touching its edge, rules it out
+        // (unless the view itself ends there).
+        for f in input.faces {
+            let inter = f.intersection(frame)
+            guard !inter.isNull, inter.area > 0 else { continue }
+            let m = f.width * 0.15
+            let cutLeft = f.minX < frame.minX + m && frame.minX > 0.002
+            let cutRight = f.maxX > frame.maxX - m && frame.maxX < 0.998
+            let cutTop = f.minY < frame.minY + f.height * 0.3 && frame.minY > 0.002
+            let cutBottom = f.maxY > frame.maxY - f.height * 0.1 && frame.maxY < 0.998
+            if cutLeft || cutRight || cutTop || cutBottom { return nil }
+        }
+
         // How each subject sits, and the person rules.
         var whole: [StableSubject] = []
         var closeUps: [StableSubject] = []
@@ -160,6 +173,20 @@ enum ShotFinder {
                     if p.portrait { f = .whole } else { penalty += 0.2; notes.append("cuts a person") }
                 }
             }
+            // Cut by the view's own edge: in this photo it's cut too (a hurried view is not a
+            // framed one). Every frame that keeps that edge shares the fault; one that frames
+            // around it doesn't.
+            if f == .whole, let side = viewCut(s.box, frame) {
+                if s.kind == .person {
+                    // People: the head and portrait rules (and the stray-fragment rule) decide.
+                } else if side > 0.6 || s.box.area > 0.2 { penalty += 0.03 }   // A room, a table, the floor: the setting.
+                else {
+                    // Matters for what the photo is about; little for a small thing at the side.
+                    let share = Double(s.box.area / max(subjects.map(\.box.area).max() ?? 1, 1e-6))
+                    penalty += 0.03 + 0.11 * min(1, share)
+                    if share > 0.5 { notes.append("cut by the view") }
+                }
+            }
             switch f {
             case .whole: whole.append(s)
             case .closeUp: closeUps.append(s)
@@ -169,7 +196,9 @@ enum ShotFinder {
                 if s.kind != .person {
                     // Bigger than this frame (a table, the floor): it can't fit, so it's the setting.
                     // (An animal is never the setting: half a dog is a cut dog.)
-                    if s.kind == .object, s.box.width > frame.width * 1.05 || s.box.height > frame.height * 1.05 {
+                    // (But the main thing in the view is never "the setting": half a bed is a cut bed.)
+                    let mainOfView = subjects.max { importance($0) < importance($1) }?.id == s.id
+                    if s.kind == .object, !mainOfView, s.box.width > frame.width * 1.05 || s.box.height > frame.height * 1.05 {
                         penalty += 0.06
                     } else {
                         let big = s.box.area >= (subjects.map(\.box.area).max() ?? 0) * 0.35
@@ -181,6 +210,10 @@ enum ShotFinder {
                 // A bit of a pet poking into the frame (a paw, a tail) still reads as a cut pet.
                 if s.kind == .animal, s.box.intersection(frame).area > s.box.area * 0.03 {
                     penalty += 0.2; notes.append("cuts animal")
+                } else if s.kind == .object, subjects.max(by: { importance($0) < importance($1) })?.id == s.id,
+                          s.box.intersection(frame).area > frame.area * 0.03 {
+                    // A sliver of the main thing along the frame's edge (the top of the sofa).
+                    penalty += 0.15; notes.append("cuts \(s.kind)")
                 }
             }
         }
@@ -191,7 +224,11 @@ enum ShotFinder {
         let kind: ShotOption.Kind
         if let main {
             kind = closeUp ? .detail : (widest && whole.count >= subjects.count ? .wide : .subject)
-            if closeUp, let image = input.image, let d = image.detail(frame), d < 6 { penalty += 0.2; notes.append("no texture") }
+            if closeUp, let image = input.image, let d = image.detail(frame) {
+                // A close-up lives on texture: crisp food, fur, bark. A blank one is nothing.
+                if d < 6 { penalty += 0.2; notes.append("no texture") }
+                else { score0 += min(0.12, max(0, (d - 10) / 25 * 0.12)); notes.append(String(format: "texture %.0f", d)) }
+            }
         } else if widest, abs(frame.midX - 0.5) < 0.02, abs(frame.midY - 0.5) < 0.02 {
             kind = .wide
         } else {
@@ -217,7 +254,12 @@ enum ShotFinder {
             if context < 0.4, !closeUp { notes.append("fills the frame") }
             parts.append(("subject", main.kind.weight * min(1, main.confidence), 0.24))
             parts.append(("context", context, 0.16))
-            parts.append(("balance", balance(focus(main, faces: input.faces), frame), 0.1))
+            // Someone facing the camera reads well centred (a portrait), as well as on a third.
+            var bal = balance(focus(main, faces: input.faces), frame)
+            if main.kind == .person, let face = headTop(main.box, faces: input.faces).face, !closeUp {
+                bal = max(bal, 1 - Double(abs(face.midX - frame.midX) / frame.width) * 2)
+            }
+            parts.append(("balance", bal, 0.1))
             parts.append(("setting", setting(main.box, frame, look: look), 0.08))
             parts.append(("clean", look.clean(frame, subject: main.box), 0.08))
             notes.append(String(format: "fill %.2f", fill))
@@ -311,7 +353,7 @@ enum ShotFinder {
     /// How much of the frame the subject should fill: enough to be the subject, with room for
     /// what explains it. A person can fill more (a portrait).
     static func contextScore(fill: Double, person: Bool) -> Double {
-        let low = person ? 0.06 : 0.08, high = person ? 0.5 : 0.4, full = person ? 0.8 : 0.65
+        let low = person ? 0.06 : 0.08, high = person ? 0.5 : 0.5, full = person ? 0.8 : 0.85
         if fill < low { return max(0.25, fill / low) }
         if fill <= high { return 1 }
         if fill <= full { return 1 - (fill - high) / (full - high) * 0.75 }
@@ -391,6 +433,11 @@ enum ShotFinder {
             portrait = !sidesCut || c <= 0.62
             // Arms out past the frame are fine to the waist; below that it looks cut.
             if sidesCut, c > 0.45 { penalty += c > 0.62 ? 0.25 : 0.08; notes.append("sides cut") }
+            // The eye line belongs in the upper part of a portrait (about a third down).
+            if let face {
+                let eyes = (face.minY + face.height * 0.4 - frame.minY) / side
+                if eyes > 0.4 { penalty += Double(eyes - 0.4) * 0.5; notes.append("eyes low") }
+            }
             // Cut below and lots of empty space above: the face sinks. Eyes belong up top.
             if room > 0.26 { return nil }
             if room > 0.18 { penalty += Double(room - 0.18) * 2.5; notes.append("too much headroom") }
@@ -465,6 +512,17 @@ enum ShotFinder {
     }
 
     /// Partly in and partly out of the frame.
+    /// The box runs off the view at an edge this frame keeps: how big the box is along that
+    /// edge (0–1), or nil if it isn't cut by the view inside this frame.
+    static func viewCut(_ box: CGRect, _ frame: CGRect) -> CGFloat? {
+        var size: CGFloat?
+        if box.minX < 0.005, frame.minX < 0.005 { size = max(size ?? 0, box.height) }
+        if box.maxX > 0.995, frame.maxX > 0.995 { size = max(size ?? 0, box.height) }
+        if box.minY < 0.005, frame.minY < 0.005 { size = max(size ?? 0, box.width) }
+        if box.maxY > 0.995, frame.maxY > 0.995 { size = max(size ?? 0, box.width) }
+        return size
+    }
+
     static func cutByEdge(_ box: CGRect, _ frame: CGRect) -> Bool {
         let inside = box.intersection(frame).area
         let share = box.area > 0 ? inside / box.area : 0
@@ -484,11 +542,23 @@ enum ShotFinder {
     /// `max − 1` more that are clearly different (a new kind of shot gets a small bonus).
     /// Fewer when the scene is boring.
     static func choose(_ all: [ShotOption], max count: Int = 4) -> [ShotOption] {
-        // Close-ups and the light are other options, not the default.
-        let firstChoices = all.filter { $0.kind != .detail && $0.kind != .light }
-        guard let top = (firstChoices.isEmpty ? all : firstChoices).max(by: { $0.score < $1.score }), top.score >= 0.3 else { return [] }
+        // The first pick: never the light, never a frame that cuts something off by accident.
+        // The whole view has to be clearly the best photo (not just the safe one), and a
+        // close-up has to be clearly better to come first (an intentional close-up).
+        func firstScore(_ o: ShotOption) -> Double {
+            o.score - (isWholeView(o) ? wholeViewMargin : 0) - (o.kind == .detail ? closeUpMargin : 0)
+        }
+        let notLight = all.filter { $0.kind != .light }
+        let clean = notLight.filter { !$0.notes.contains("cuts ") }
+        let pool = !clean.isEmpty ? clean : (!notLight.isEmpty ? notLight : all)
+        guard let top = pool.max(by: { firstScore($0) < firstScore($1) }), top.score >= 0.3 else { return [] }
         var picked = [top]
         var rest = all.filter { $0 != top }
+        // A strong close-up is always on offer as another option.
+        if let close = rest.filter({ $0.kind == .detail && $0.score >= max(0.45, top.score * 0.6) }).max(by: { $0.score < $1.score }) {
+            picked.append(close)
+            rest.removeAll { $0 == close }
+        }
         while picked.count < count {
             let kinds = Set(picked.map(\.kind))
             let ranked = rest
@@ -501,6 +571,13 @@ enum ShotFinder {
         }
         return picked
     }
+
+    /// The whole view must beat the best framed shot by this much to be the first pick.
+    static let wholeViewMargin = 0.1
+    /// A close-up must beat the whole view by this much to come first.
+    static let closeUpMargin = 0.12
+
+    static func isWholeView(_ o: ShotOption) -> Bool { o.rect.width >= 0.995 && o.rect.height >= 0.995 }
 
     /// One line per frame on offer, for the log: its score and why.
     static func explain(_ options: [ShotOption]) -> [String] {
@@ -559,7 +636,7 @@ extension ShotFinder {
                 for i in 0..<6 {
                     let r = CGRect(x: CGFloat(i) / 6, y: CGFloat(j) / 6, width: 1.0 / 6, height: 1.0 / 6)
                     // Light falling on things, not the source: lifted but not burnt out.
-                    if let m = image.mean(r), m - all > 45, m < 230, m > (best?.1 ?? 0) { best = (r, m) }
+                    if let m = image.mean(r), m - all > 45, 230 > m, m > (best?.1 ?? 0) { best = (r, m) }
                 }
             }
             brightSpot = best?.0

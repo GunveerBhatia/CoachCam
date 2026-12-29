@@ -192,7 +192,7 @@ struct ShootScreen: View {
         find.onSetEnded = {
             autoSet?.end()
             finishSetIfComplete()
-            photoPop += 1
+            if !setThumbs.isEmpty { photoPop += 1 }
             // The filled slots stay a moment, then clear.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
                 if !find.setRunning { withAnimation(.easeOut(duration: 0.3)) { setThumbs = [] } }
@@ -533,7 +533,7 @@ struct LookAgainButton: View {
                 Text("Look again")
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
-                    .fixedSize()
+                    .minimumScaleFactor(0.75)
             }
             .foregroundStyle(Theme.ink)
             .frame(width: 64, height: 56)
@@ -578,6 +578,7 @@ struct SetSlots: View {
         }
         .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.72), value: thumbs.count)
         .frame(height: 44)
+        .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8), value: find.setRunning)
         .opacity(show ? 1 : 0)
         .animation(.easeOut(duration: 0.25), value: show)
         .accessibilityElement(children: .ignore)
