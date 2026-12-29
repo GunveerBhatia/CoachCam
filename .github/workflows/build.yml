@@ -168,7 +168,8 @@ jobs:
           mkdir -p screenshots
           # The simulator has no camera; grant it so the permission prompt doesn't cover the screens.
           xcrun simctl privacy "$UDID" grant camera com.gunveer.coachcam || true
-          for screen in shoot drawer results darkroom; do
+          xcrun simctl privacy "$UDID" grant photos com.gunveer.coachcam || true
+          for screen in shoot drawer results darkroom library; do
             xcrun simctl terminate "$UDID" com.gunveer.coachcam || true
             xcrun simctl launch "$UDID" com.gunveer.coachcam -demo "$screen" || continue
             sleep 9

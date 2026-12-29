@@ -46,6 +46,7 @@ targets:
         # Only "add photos" access is needed: the app never reads your library.
         NSCameraUsageDescription: Klarity uses the camera to find and frame the best shot.
         NSPhotoLibraryAddUsageDescription: Klarity saves the photos you take to your library.
+        NSPhotoLibraryUsageDescription: Klarity shows the photos you took with it, so you can swipe through, edit, share or delete them.
 
   # Unit tests (run on the iOS Simulator in CI). Hosted by the app so @testable import works;
   # the app shows a blank screen under tests (see CoachCamApp).

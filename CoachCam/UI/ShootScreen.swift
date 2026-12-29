@@ -41,6 +41,9 @@ struct ShootScreen: View {
     @State private var focusPoint: CGPoint?
     @State private var pinchStartZoom: CGFloat?
     @State private var toast: String?
+    /// The current Auto set's photos, in the order taken (they fly into the slots).
+    @State private var setThumbs: [UIImage] = []
+    @State private var showLibrary = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -74,6 +77,9 @@ struct ShootScreen: View {
         }
         .fullScreenCover(isPresented: $showViewer) {
             ResultsView(data: lastData, image: lastImage, store: store, status: lastPhotoStatus) { showViewer = false }
+        }
+        .fullScreenCover(isPresented: $showLibrary) {
+            LibraryView(store: store) { showLibrary = false }
         }
         // Volume buttons and the Camera Control button take a photo on press.
         .onCameraCaptureEvent { event in
@@ -127,7 +133,12 @@ struct ShootScreen: View {
             switch find.shutterPressed(time: tapTime) {
             case .startedSet:
                 autoSet = AutoSet(saveBestOnly: saveBestOnly)
+                setThumbs = []
                 UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.7)
+                return
+            case .cancelledSet:
+                autoSet = nil
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
                 return
             case .stoppedSet:
                 // Stopped before it took anything: the press still takes a photo.
@@ -177,6 +188,10 @@ struct ShootScreen: View {
         find.onSetEnded = {
             autoSet?.end()
             finishSetIfComplete()
+            // The filled slots stay a moment, then clear.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                if !find.setRunning { withAnimation(.easeOut(duration: 0.3)) { setThumbs = [] } }
+            }
         }
         camera.onPhoto = { photo in
             Task { @MainActor in
@@ -200,6 +215,7 @@ struct ShootScreen: View {
                         }.value
                         : nil
                     inSet = autoSet?.arrived(tap: photo.timing.tap, id: id, sharpness: sharpness) == true
+                    if let group = autoSet?.groupID { store.group(id, into: group) }
                 } else if kept == nil {
                     autoSet?.failed(tap: photo.timing.tap)   // Held in memory; it goes to Photos on its own.
                 }
@@ -209,6 +225,7 @@ struct ShootScreen: View {
                 ShotLog.shared.add("  exposure at press: \(photo.timing.exposure.isEmpty ? "?" : photo.timing.exposure)")
                 if toast == "Hold still…" { toast = nil }
                 lastImage = await preview.value
+                if isSetShot, let img = lastImage { setThumbs.append(img) }
                 lastData = data
                 lastPhotoID = kept?.id
                 photoPop += 1
@@ -288,8 +305,16 @@ struct ShootScreen: View {
                 }
                 VStack {
                     HStack(alignment: .top) {
-                        if smartOn { BackButton(find: find) }
                         Spacer()
+                        Button { showOptions = true } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 17, weight: .regular))
+                                .foregroundStyle(Theme.ink)
+                                .frame(width: 40, height: 40)
+                                .background(.black.opacity(0.45), in: Circle())
+                        }
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel("Options")
                     }
                     if let problem = store.problem {
                         SaveBanner(problem: problem) {
@@ -323,27 +348,26 @@ struct ShootScreen: View {
                 Color.clear.frame(height: 24)
             }
             Spacer(minLength: 6)
+            if smartOn { SetSlots(find: find, thumbs: setThumbs) }
             HStack {
                 lastPhotoButton
                 Spacer()
                 SetShutter(find: find, smartOn: smartOn) { tapTime in shoot(tapTime: tapTime) }
                 Spacer()
-                Button { showOptions = true } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 21, weight: .regular))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 46, height: 46)
+                if smartOn {
+                    LookAgainButton(find: find)
+                } else {
+                    Color.clear.frame(width: 64, height: 46)
                 }
-                .accessibilityLabel("Options")
             }
-            .padding(.horizontal, 26)
+            .padding(.horizontal, 20)
             Spacer(minLength: 10)
         }
         .frame(maxWidth: .infinity)
     }
 
     private var lastPhotoButton: some View {
-        Button { if lastImage != nil { showViewer = true } } label: {
+        Button { showLibrary = true } label: {
             Group {
                 if let lastImage {
                     Image(uiImage: lastImage).resizable().scaledToFill()
@@ -358,7 +382,8 @@ struct ShootScreen: View {
             } animation: { _ in .spring(response: 0.22, dampingFraction: 0.6) }
         }
         .frame(width: 46, height: 46)
-        .accessibilityLabel(lastImage == nil ? "No photos yet" : "Last photo")
+        .accessibilityLabel(lastImage == nil ? "Your photos" : "Last photo")
+        .accessibilityHint("Opens every photo taken in Klarity")
     }
 
     // MARK: - Gestures
@@ -485,26 +510,70 @@ struct TipLine: View {
     }
 }
 
-/// While aiming: an X to go back to the frames on offer.
-struct BackButton: View {
+/// Beside the shutter: drop the result (or the pick, or the set) and find a new one.
+struct LookAgainButton: View {
     @ObservedObject var find: FindCamera
 
     var body: some View {
-        if find.target != nil {
-            Button {
-                UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
-                find.cancelAim()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: 40, height: 40)
-                    .background(.black.opacity(0.45), in: Circle())
+        let on = find.canLookAgain && !find.setRunning
+        Button {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
+            find.lookAgain()
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 19, weight: .medium))
+                Text("Look again")
+                    .font(.caption2.weight(.medium))
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .frame(width: 44, height: 44)
-            .accessibilityLabel("Back to the shots on offer")
-            .transition(.opacity)
+            .foregroundStyle(Theme.ink)
+            .frame(width: 64, height: 56)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .opacity(on ? 1 : 0.35)
+        .disabled(!on)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .animation(.easeOut(duration: 0.2), value: on)
+        .accessibilityHint("Finds a new shot")
+    }
+}
+
+/// Auto: 4 small empty frames above the shutter; each photo of the set flies into its slot.
+struct SetSlots: View {
+    @ObservedObject var find: FindCamera
+    let thumbs: [UIImage]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let show = find.setRunning || !thumbs.isEmpty && find.setProgress > 0
+        HStack(spacing: 8) {
+            ForEach(0..<find.setCount, id: \.self) { i in
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Theme.ink.opacity(i == thumbs.count && find.setRunning ? 0.9 : 0.35), lineWidth: 1.2)
+                    if i < thumbs.count {
+                        Image(uiImage: thumbs[i])
+                            .resizable()
+                            .scaledToFill()
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .transition(reduceMotion ? .opacity : .asymmetric(
+                                insertion: .scale(scale: 2.6, anchor: .bottom).combined(with: .offset(y: -60)).combined(with: .opacity),
+                                removal: .opacity))
+                    }
+                }
+                .frame(width: 30, height: 40)
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.72), value: thumbs.count)
+        .frame(height: 44)
+        .opacity(show ? 1 : 0)
+        .animation(.easeOut(duration: 0.25), value: show)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(show ? "\(thumbs.count) of \(find.setCount) photos taken" : "")
+        .accessibilityHidden(!show)
     }
 }
 

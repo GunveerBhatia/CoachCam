@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Screens for CI screenshots in the Simulator (no camera there). Launched with
-/// `-demo shoot|drawer|results|darkroom`. Uses a drawn sample photo (no real photos).
+/// `-demo shoot|drawer|results|darkroom|library`. Uses a drawn sample photo (no real photos).
 enum DemoScreens {
     static var requested: String? {
         let args = ProcessInfo.processInfo.arguments
@@ -46,6 +46,8 @@ enum DemoScreens {
             ResultsView(data: data, image: photo, store: PhotoStore.live(), status: "Saved to Photos") {}
         case "darkroom":
             DemoDarkroom(data: data, photo: photo)
+        case "library":
+            DemoLibrary(photo: photo)
         default:
             ShootScreen()
         }
@@ -81,4 +83,44 @@ private struct DemoDarkroom: View {
         }
         .task { await session.load() }
     }
+}
+
+/// The library with a few sample photos kept in a scratch folder (one Auto set of three).
+private struct DemoLibrary: View {
+    let photo: UIImage
+    @StateObject private var store = PhotoStore(
+        directory: FileManager.default.temporaryDirectory.appendingPathComponent("demo-library-\(UUID().uuidString)/Unsaved Photos"),
+        library: DemoPhotos())
+    @State private var ready = false
+
+    var body: some View {
+        Group {
+            if ready {
+                LibraryView(store: store) {}
+            } else {
+                Theme.background.ignoresSafeArea()
+            }
+        }
+        .task {
+            for i in 0..<5 {
+                let tinted = UIGraphicsImageRenderer(size: photo.size).image { _ in
+                    photo.draw(at: .zero)
+                    UIColor(hue: CGFloat(i) / 5, saturation: 0.5, brightness: 0.9, alpha: 0.18).setFill()
+                    UIRectFillUsingBlendMode(CGRect(origin: .zero, size: photo.size), .normal)
+                }
+                if let data = tinted.jpegData(compressionQuality: 0.85), let kept = await store.keep(data, fileExtension: "jpg") {
+                    if i >= 1 && i <= 3 { store.group(kept.id, into: "demo-set") }
+                }
+            }
+            ready = true
+        }
+    }
+}
+
+/// Never saves anywhere (the demo keeps its photos in the app).
+private final class DemoPhotos: PhotoLibraryWriting {
+    var access: PhotoAccess { .notAsked }
+    func requestAccess() async -> PhotoAccess { .notAsked }
+    func saveImage(at url: URL) async throws {}
+    func saveFramed(original url: URL, framed: Data, frame: CGRect) async throws {}
 }

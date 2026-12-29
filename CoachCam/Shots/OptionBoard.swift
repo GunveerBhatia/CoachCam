@@ -41,9 +41,15 @@ struct OptionBoard {
     }
 
     /// The tracker moved the options (the phone moved).
-    mutating func move(_ rects: [Int: CGRect]) {
+    /// `smoothing` (0–1) glides each frame toward where the tracker puts it, so hand shake
+    /// doesn't make it jitter (1 = jump straight there).
+    mutating func move(_ rects: [Int: CGRect], smoothing: CGFloat = 1) {
+        let k = min(max(smoothing, 0.01), 1)
         for i in options.indices {
-            if let r = rects[options[i].id] { options[i].rect = r }
+            guard let r = rects[options[i].id] else { continue }
+            let o = options[i].rect
+            options[i].rect = CGRect(x: o.minX + (r.minX - o.minX) * k, y: o.minY + (r.minY - o.minY) * k,
+                                     width: o.width + (r.width - o.width) * k, height: o.height + (r.height - o.height) * k)
         }
     }
 

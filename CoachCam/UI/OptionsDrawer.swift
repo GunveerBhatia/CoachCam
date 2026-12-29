@@ -26,7 +26,7 @@ struct OptionsDrawer: View {
                 Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 6)
                 Button {
                     UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
-                    find.cancelAim()
+                    find.lookAgain()
                     camera.flipCamera()
                     find.cameraChanged()
                     dismiss()

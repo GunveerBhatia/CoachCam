@@ -73,6 +73,8 @@ struct AutoSet {
     }
 
     let saveBestOnly: Bool
+    /// Keeps the set's photos together in the library.
+    let groupID = UUID().uuidString
     private(set) var shots: [Shot] = []
     private(set) var ended = false
 

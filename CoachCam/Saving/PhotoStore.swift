@@ -18,6 +18,21 @@ protocol PhotoLibraryWriting: AnyObject {
     /// Adds ONE item to Photos that shows the framed version, with the original file kept as
     /// its original (Photos' Revert brings it back). Must not move or delete the file.
     func saveFramed(original url: URL, framed: Data, frame: CGRect) async throws
+    /// The same, returning the new Photos item's identifier (for the in-app library).
+    func saveImageReturningID(at url: URL) async throws -> String?
+    func saveFramedReturningID(original url: URL, framed: Data, frame: CGRect) async throws -> String?
+}
+
+extension PhotoLibraryWriting {
+    func saveImageReturningID(at url: URL) async throws -> String? {
+        try await saveImage(at: url)
+        return nil
+    }
+
+    func saveFramedReturningID(original url: URL, framed: Data, frame: CGRect) async throws -> String? {
+        try await saveFramed(original: url, framed: framed, frame: frame)
+        return nil
+    }
 }
 
 /// How a framed photo goes to Photos.
@@ -63,6 +78,9 @@ final class PhotoStore: ObservableObject {
     @Published private(set) var isSaving = false
     /// Full originals kept in the app as a safety copy (see `originalsDirectory`).
     @Published private(set) var keptOriginals = (count: 0, bytes: Int64(0))
+    /// Every photo taken in Klarity, newest first (the in-app library).
+    @Published private(set) var library = LibraryIndex()
+    private let libraryURL: URL
 
     let directory: URL
     /// Framed versions kept in the app (only in `.originalPlusAppCopy` mode, or after Photos
@@ -93,6 +111,8 @@ final class PhotoStore: ObservableObject {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: self.framedDirectory, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: originalsDirectory, withIntermediateDirectories: true)
+        libraryURL = directory.deletingLastPathComponent().appendingPathComponent("Klarity Library.json")
+        library = LibraryIndex.load(from: libraryURL)
         reload()
         refreshKeptOriginals()
     }
@@ -172,6 +192,7 @@ final class PhotoStore: ObservableObject {
             try? FileManager.default.removeItem(at: photo.frameURL)
             pending.removeAll { $0.id == id }
             timings.removeValue(forKey: id)
+            updateLibrary { $0.remove(id) }
             Log.info("Auto set: not saving \(id) (Save only the best)")
         }
         heldBack.removeAll()
@@ -222,6 +243,7 @@ final class PhotoStore: ObservableObject {
         }
         let photo = PendingPhoto(url: url, frame: frame)
         pending.append(photo)
+        updateLibrary { $0.add(photo.id) }
         if var timing {
             timing.fileWritten = CACurrentMediaTime()
             timings[photo.id] = timing
@@ -348,7 +370,7 @@ final class PhotoStore: ObservableObject {
     /// original goes to Photos and the framed version stays in the app, one tap away.
     private func save(_ photo: PendingPhoto) async throws {
         guard let frame = photo.frame else {
-            try await library.saveImage(at: photo.url)
+            noteAsset(try await library.saveImageReturningID(at: photo.url), for: photo.id)
             return
         }
         let url = photo.url
@@ -358,7 +380,7 @@ final class PhotoStore: ObservableObject {
         }.value
         guard let rendered else {
             Log.error("Couldn't make the framed version of \(photo.id); saving the full photo")
-            try await library.saveImage(at: url)
+            noteAsset(try await library.saveImageReturningID(at: url), for: photo.id)
             return
         }
         // Safety copy of the full original first (until Revert is confirmed on the phone). If it
@@ -376,7 +398,7 @@ final class PhotoStore: ObservableObject {
         }
         if framedSaveMode() == .editWithRevert && safetyCopyMade {
             do {
-                try await library.saveFramed(original: url, framed: rendered.data, frame: frame)
+                noteAsset(try await library.saveFramedReturningID(original: url, framed: rendered.data, frame: frame), for: photo.id)
                 Log.info("Saved framed \(photo.id) (\(rendered.width)×\(rendered.height)) with the original for Revert; safety copy kept in Klarity")
                 refreshKeptOriginals()
                 return
@@ -392,8 +414,41 @@ final class PhotoStore: ObservableObject {
         } catch {
             Log.warn("Couldn't keep the framed copy of \(photo.id): \(error.localizedDescription)")
         }
-        try await library.saveImage(at: url)
+        noteAsset(try await library.saveImageReturningID(at: url), for: photo.id)
         Log.info("Saved original \(photo.id) to Photos; framed copy kept in Klarity")
+    }
+
+    // MARK: The in-app library
+
+    private func noteAsset(_ assetID: String?, for id: String) {
+        guard let assetID else { return }
+        updateLibrary { $0.setAsset(assetID, for: id) }
+    }
+
+    /// Puts a photo into an Auto set (they stay together in the grid).
+    func group(_ id: String, into group: String) { updateLibrary { $0.group(id, into: group) } }
+
+    func updateLibrary(_ change: (inout LibraryIndex) -> Void) {
+        var copy = library
+        change(&copy)
+        guard copy != library else { return }
+        library = copy
+        do { try copy.save(to: libraryURL) } catch { Log.warn("Couldn't save the library list: \(error.localizedDescription)") }
+    }
+
+    /// The photo's file while it's still in the app (not in Photos yet).
+    func fileURL(for id: String) -> URL? { pending.first { $0.id == id }?.url }
+
+    /// Deletes a photo that's still only in the app (you confirmed).
+    func deleteFromApp(_ id: String) {
+        if let photo = pending.first(where: { $0.id == id }) {
+            try? FileManager.default.removeItem(at: photo.url)
+            try? FileManager.default.removeItem(at: photo.frameURL)
+            pending.removeAll { $0.id == id }
+            timings.removeValue(forKey: id)
+            Log.info("Deleted \(id) from the app (you confirmed)")
+        }
+        updateLibrary { $0.remove(id) }
     }
 
     /// Tries again to write photos that only exist in memory.

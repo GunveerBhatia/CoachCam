@@ -2,6 +2,9 @@ import ImageIO
 import Photos
 import UIKit
 
+/// Carries the new item's identifier out of Photos' change block.
+private final class IDBox: @unchecked Sendable { var value: String? }
+
 /// The real Photos app. Uses "add only" access, which is all the app needs.
 final class SystemPhotoLibrary: PhotoLibraryWriting {
     var access: PhotoAccess {
@@ -15,18 +18,31 @@ final class SystemPhotoLibrary: PhotoLibraryWriting {
     }
 
     func saveImage(at url: URL) async throws {
+        _ = try await saveImageReturningID(at: url)
+    }
+
+    func saveImageReturningID(at url: URL) async throws -> String? {
+        let id = IDBox()
         try await PHPhotoLibrary.shared().performChanges {
             let options = PHAssetResourceCreationOptions()
             options.shouldMoveFile = false            // The store deletes its copy after this succeeds.
             options.originalFilename = url.lastPathComponent
-            PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: url, options: options)
+            let request = PHAssetCreationRequest.forAsset()
+            request.addResource(with: .photo, fileURL: url, options: options)
+            id.value = request.placeholderForCreatedAsset?.localIdentifier
         }
+        return id.value
     }
 
     func saveFramed(original url: URL, framed: Data, frame: CGRect) async throws {
+        _ = try await saveFramedReturningID(original: url, framed: framed, frame: frame)
+    }
+
+    func saveFramedReturningID(original url: URL, framed: Data, frame: CGRect) async throws -> String? {
         guard let adjustment = FrameRenderer.adjustmentPlist(frame: frame, bundleID: Bundle.main.bundleIdentifier ?? "com.gunveer.coachcam") else {
             throw NSError(domain: "Klarity", code: 1, userInfo: [NSLocalizedDescriptionKey: "Couldn't describe the frame for Photos"])
         }
+        let id = IDBox()
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
             let options = PHAssetResourceCreationOptions()
@@ -36,7 +52,9 @@ final class SystemPhotoLibrary: PhotoLibraryWriting {
             request.addResource(with: .photo, fileURL: url, options: options)
             request.addResource(with: .fullSizePhoto, data: framed, options: nil)
             request.addResource(with: .adjustmentData, data: adjustment, options: nil)
+            id.value = request.placeholderForCreatedAsset?.localIdentifier
         }
+        return id.value
     }
 
     static func access(from status: PHAuthorizationStatus) -> PhotoAccess {
