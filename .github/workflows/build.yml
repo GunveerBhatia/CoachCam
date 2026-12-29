@@ -79,7 +79,7 @@ jobs:
             "$M1_TAG_SHA"
 
   build:
-    runs-on: macos-latest
+    runs-on: macos-15   # macos-latest (macos-26) had no free runners for hours on 29 Dec; see docs/DECISIONS.md
     timeout-minutes: 40
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"

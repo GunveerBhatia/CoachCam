@@ -97,3 +97,6 @@ The owner is asleep and asked not to be asked. Each entry: what, why, simplest o
   because the owner's brief asks for both.
 - **Step 4 (Pass the phone) not built.** The brief says only if Steps 1–3 are solid; they are
   untested on a phone, so the time went into reviews, tests and screenshots instead.
+- **CI runner:** on 29 Dec, macos-latest (macos-26) runs were cancelled with no runner five
+  times in a row. Per the owner's rule, the build moved to the macos-15 runner (Xcode 26,
+  newest stable), with no app code change. Move it back once macos-26 is reliable again.
