@@ -221,7 +221,7 @@ struct DarkroomView: View {
                 for j in 0..<i where abs(spots[j].x - spots[i].x) < halfWidth * 2 && abs(spots[j].y - spots[i].y) < rowHeight {
                     // Move below the other one, or above it when there's no room below.
                     let below = spots[j].y + rowHeight
-                    spots[i].y = below <= fit.maxY - 16 ? below : spots[j].y - rowHeight
+                    spots[i].y = below <= fit.maxY - 16 ? below : max(fit.minY + 16, spots[j].y - rowHeight)
                     moved = true
                 }
             }
@@ -254,6 +254,7 @@ struct DarkroomView: View {
                 if !pts.isEmpty, index < spots.count {
                     Text(e.label)
                         .font(.caption.weight(.semibold))
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)   // Fits the 120 × 30 pt spot.
                         .strikethrough(isOff)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(Theme.chipBackground, in: Capsule())

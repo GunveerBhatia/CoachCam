@@ -393,3 +393,17 @@ New, not blocking: a face plus body gives two "+ Light" labels and two same-name
 - **Bloom +0.4** on a portrait at luma 0.50 blows the cheeks. Use +0.30.
 - **Tide:** use −0.10 with skin. With skin, both warmths clamp to −0.03, so Tide and Dusk differ mostly in brightness and tint. A wider brightness gap keeps the ΔE test passing.
 Re-run LookDifferenceTests. **Image engineer:** clamp total exposure (base + look) to ±0.5.
+
+## Designer re-review 2 (2026-12-29)
+
+**APPROVE.** DarkroomView.swift:62-72: `.combine` makes the photo and its labels one element that carries "Show original" and "Turn off …", so VoiceOver can reach them. `labelSpots` (:210-230) keeps labels inside the photo and stacks them 30 pt apart, and a test covers the CI overlap case. Every look now also changes brightness, so each swipe visibly changes the photo.
+
+Fix soon (not blocking):
+- **iOS developer:** DarkroomView.swift:224: the "above" fallback isn't clamped to `fit.minY + 16`, so a label can leave the top of a short landscape photo. Clamp it.
+- **iOS developer:** DarkroomView.swift:211: the 120×30 pt box is a guess. At large text sizes, labels outgrow it and overlap again. Cap the label text at `.xxxLarge`.
+- **Photographer:** I back softer Dusk and Bloom on faces and the ±0.5 clamp. But Tide at −0.10 with skin is too close to Clean on a portrait, and the swipe would look dead. Keep Tide at −0.20 or more with skin, or give it more tint. The ΔE ≥ 3 test should hold Clean against every look.
+Only a real iPhone proves: VoiceOver reads the actions; Bloom on bright skin doesn't clip.
+
+## Photographer re-review 3
+
+APPROVE. Dusk −0.35 and Bloom +0.35 on faces are close enough; the ±0.5 cap stops stacking. Tide −0.25 is justified by the ΔE measurement.

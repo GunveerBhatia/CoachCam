@@ -78,3 +78,7 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
 - **Build 40 sent to the owner** (pick › guide › lock): green, 146 of 147 tests passed, 1 skipped
   as UNVERIFIED (Photos framed save, needs a real iPhone). Tracking proven in simulation only.
 - **Steps 1–3 overnight review:** Everyday user APPROVE · Tester APPROVE · Designer REJECT (Darkroom VoiceOver actions on a `.contain` container, DarkroomView.swift:62) · Photographer REJECT (no ΔE look-difference test).
+- **Steps 1–3 re-review (builds 50–52): approved by all four.** Designer: APPROVE (VoiceOver
+  `.combine`, labels never overlap). Photographer: APPROVE after Dusk/Bloom were softened on faces
+  and exposure capped at ±0.5. Everyday user and Tester approved earlier. Tide stays −0.25
+  (lead's call, backed by Designer: anything less fails the look-difference test).
