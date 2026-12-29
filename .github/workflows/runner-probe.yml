@@ -29,3 +29,15 @@ jobs:
           done
           echo "== simulator runtimes =="
           xcrun simctl list runtimes || true
+      - name: FoundationModels image API in the newest iOS SDK
+        run: |
+          for x in /Applications/Xcode*.app; do
+            [ -L "$x" ] && continue
+            SDK="$x/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk"
+            F="$SDK/System/Library/Frameworks/FoundationModels.framework"
+            [ -d "$F" ] || continue
+            echo "===== $x"
+            I=$(find "$F" -name "arm64e-apple-ios.swiftinterface" | head -1)
+            echo "interface: $I"
+            grep -nE "Image|image|Attachment|attachment|CGImage|PixelBuffer|Transcript\.(Segment|Image)" "$I" | head -150 || true
+          done
