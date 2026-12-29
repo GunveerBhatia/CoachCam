@@ -78,6 +78,10 @@ struct ShootScreen: View {
         .fullScreenCover(isPresented: $showViewer) {
             ResultsView(data: lastData, image: lastImage, store: store, status: lastPhotoStatus) { showViewer = false }
         }
+        // Anything opening over the camera ends a running set (it can't see what it's shooting).
+        .onChange(of: showLibrary || showSettings || showViewer || showOptions) { _, covered in
+            if covered, find.setRunning { find.stopSet(reason: "a screen opened over the camera") }
+        }
         .fullScreenCover(isPresented: $showLibrary) {
             LibraryView(store: store) { showLibrary = false }
         }
@@ -188,6 +192,7 @@ struct ShootScreen: View {
         find.onSetEnded = {
             autoSet?.end()
             finishSetIfComplete()
+            photoPop += 1
             // The filled slots stay a moment, then clear.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
                 if !find.setRunning { withAnimation(.easeOut(duration: 0.3)) { setThumbs = [] } }
@@ -228,7 +233,7 @@ struct ShootScreen: View {
                 if isSetShot, let img = lastImage { setThumbs.append(img) }
                 lastData = data
                 lastPhotoID = kept?.id
-                photoPop += 1
+                if !isSetShot { photoPop += 1 }   // Set photos fly into their slots instead.
                 if inSet || kept == nil { finishSetIfComplete() }
                 if store.access == .notAsked {
                     await store.askForAccessIfNeeded()   // First photo: the iOS prompt appears now.
@@ -307,8 +312,8 @@ struct ShootScreen: View {
                     HStack(alignment: .top) {
                         Spacer()
                         Button { showOptions = true } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 17, weight: .regular))
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(Theme.ink)
                                 .frame(width: 40, height: 40)
                                 .background(.black.opacity(0.45), in: Circle())
@@ -381,7 +386,7 @@ struct ShootScreen: View {
                 content.scaleEffect(scale)
             } animation: { _ in .spring(response: 0.22, dampingFraction: 0.6) }
         }
-        .frame(width: 46, height: 46)
+        .frame(width: 64, height: 46)   // As wide as Look again, so the shutter stays centred.
         .accessibilityLabel(lastImage == nil ? "Your photos" : "Last photo")
         .accessibilityHint("Opens every photo taken in Klarity")
     }
@@ -501,8 +506,10 @@ struct TipLine: View {
         Text(text)
             .font(.body)
             .foregroundStyle(Theme.ink)
-            .lineLimit(1)
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
             .minimumScaleFactor(0.8)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .frame(maxWidth: .infinity, minHeight: 24)
             .contentTransition(.opacity)
             .animation(.easeOut(duration: 0.2), value: text)
@@ -521,10 +528,10 @@ struct LookAgainButton: View {
             find.lookAgain()
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 19, weight: .medium))
+                Image(systemName: "viewfinder")
+                    .font(.system(size: 21, weight: .medium))
                 Text("Look again")
-                    .font(.caption2.weight(.medium))
+                    .font(.caption.weight(.semibold))
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -533,8 +540,9 @@ struct LookAgainButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(on ? 1 : 0.35)
+        .opacity(on ? 1 : 0)
         .disabled(!on)
+        .accessibilityHidden(!on)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .animation(.easeOut(duration: 0.2), value: on)
         .accessibilityHint("Finds a new shot")
@@ -550,7 +558,8 @@ struct SetSlots: View {
     var body: some View {
         let show = find.setRunning || !thumbs.isEmpty && find.setProgress > 0
         HStack(spacing: 8) {
-            ForEach(0..<find.setCount, id: \.self) { i in
+            // While the set runs: all its slots. After: only the photos taken (no empty "failures").
+            ForEach(0..<(find.setRunning ? find.setCount : thumbs.count), id: \.self) { i in
                 ZStack {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .stroke(Theme.ink.opacity(i == thumbs.count && find.setRunning ? 0.9 : 0.35), lineWidth: 1.2)

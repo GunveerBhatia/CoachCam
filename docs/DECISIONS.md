@@ -126,3 +126,16 @@ The owner is asleep and asked not to be asked. Each entry: what, why, simplest o
   frame to first place within the same still moment it was asked in (never after you move),
   within 6 s, and only before you pick. Each answer logs a PICK line: the rules' pick, the
   model's pick, label, tip, model time, whether it saw the image, and which pick was used.
+
+## Build A (owner's build-53 test)
+- Auto's 4 shots are scene, whole subject, detail, new angle (owner's list); the earlier "light"
+  shot is dropped from the set (photographer agrees: build 53's light frames were blank walls).
+- "Look again" sits right of the shutter; Options moved to a round button top-right of the camera
+  view (both thumb-reachable; the X is gone in both modes).
+- First pick is never a close-up, even where the everyday user preferred one (breakfast, food):
+  the owner's brief says close-ups are options, not the default. Everyday user otherwise wins.
+- Library: Klarity keeps its own list (file name → Photos item, Auto set) in
+  Documents/Klarity Library.json; it needs read access to Photos to show saved photos (asked the
+  first time the library opens). A photo already in Photos is deleted with iOS's own prompt only.
+- A press before anything is found waits up to 3 s, then starts the set with the whole view.
+- The set runs on its own 0.25 s clock so it never hangs when camera frames slow (heat).

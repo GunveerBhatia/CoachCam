@@ -133,8 +133,10 @@ final class OnDeviceShotPicker: ShotPicker {
 
     static let instructions = """
         You help someone take a photo with their phone. You see the camera view with candidate \
-        photo frames drawn as yellow boxes, each with a number. Choose the frame that makes the \
-        best photo: a clear subject, nothing cut off, a clean background. \
+        photo frames drawn as yellow boxes, each with a number. Choose the frame a person would \
+        want to post: the whole subject with nothing cut off by accident, the surroundings that \
+        explain it (where it sits, what it touches, where the light comes from), good light and \
+        shadow, lines and balance. A frame filled by one object with no context is worse. \
         Reply with exactly one line: number | label | tip. \
         number: the best frame's number. label: 2 to 4 plain words naming what is really in that \
         frame. tip: at most 6 words telling the photographer one thing to do. No numbers in the tip. \
@@ -156,7 +158,7 @@ final class OnDeviceShotPicker: ShotPicker {
         do {
             if let image = facts.image, OnDeviceImagePrompt.supported {
                 let question = words + "\nThe numbers above match the numbered boxes in the picture. "
-                    + "Which number is the best photo? Reply on one line: number | label | tip"
+                    + "Which would a person want to post? Reply on one line: number | label | tip"
                 do {
                     if let text = try await OnDeviceImagePrompt.respond(instructions: Self.instructions, text: question, image: image) {
                         lastUsedImage = true
@@ -167,7 +169,7 @@ final class OnDeviceShotPicker: ShotPicker {
                 }
             }
             let session = LanguageModelSession(instructions: Self.wordsOnlyInstructions)
-            let response = try await session.respond(to: words + "\nWhich number is the best photo? Reply on one line: number | label | tip")
+            let response = try await session.respond(to: words + "\nWhich would a person want to post? Reply on one line: number | label | tip")
             return PickerText.parse(response.content, count: facts.options.count)
         } catch {
             Log.warn("On-device picker failed: \(error.localizedDescription)")

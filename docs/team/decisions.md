@@ -82,3 +82,11 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
   `.combine`, labels never overlap). Photographer: APPROVE after Dusk/Bloom were softened on faces
   and exposure capped at ±0.5. Everyday user and Tester approved earlier. Tide stays −0.25
   (lead's call, backed by Designer: anything less fails the look-difference test).
+- **Build A — Tester: REJECT:** doesn't compile (PhotoStore.swift:82/95 duplicate `library`;
+  FindCamera.swift:542 `s.rects`), Manual can go dead or shoot by itself after an early Auto press
+  (FindCamera.swift:49-56, :314, :679), and an Auto set can hang (angle step, heat, frame-driven
+  timeouts). 18 items in discussion.md "Build A — Tester".
+- Build A — Photographer: REJECT (relayed): kitchen headroom, blown light sources as subject/bonus, person + thing, stray leg.
+- Build A — Everyday user: APPROVE (relayed).
+- Build A — Designer: REJECT (relayed): shutter off-centre, zoomed pan flips page, tip truncates, library haptic.
+- Build A — lead: all blockers above fixed in the next push; re-review requested before the owner gets it.

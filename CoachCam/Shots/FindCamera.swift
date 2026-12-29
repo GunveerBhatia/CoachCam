@@ -50,6 +50,8 @@ final class FindCamera: ObservableObject {
         didSet {
             guard autoMode != oldValue else { return }
             if sweep != nil { finishSweep(reason: "switched to Manual") }
+            cancelPendingSet(reason: "switched mode")
+            chosen = nil
             shotLog.add(autoMode ? "Mode: Auto" : "Mode: Manual")
             showTip()
         }
@@ -90,6 +92,11 @@ final class FindCamera: ObservableObject {
     }
     /// Auto: pressed before anything was found; starts as soon as it is.
     private var setPending = false
+    private var setPendingSince = 0.0
+    /// Pressed but nothing found for this long (a blank wall, the dark): start with the whole view.
+    static let pendingGiveUp = 3.0
+    /// Runs the set's clock (timeouts, whole-view shots) even when camera frames slow down.
+    private var setTimer: Timer?
     private var sweep: Sweep?
     private var sweepCount = 0
     /// Give up on one shot of the set after this long without lining up.
@@ -186,6 +193,7 @@ final class FindCamera: ObservableObject {
     func stop() {
         guard running else { return }
         if sweep != nil { finishSweep(reason: "camera stopped") }
+        cancelPendingSet(reason: "camera stopped")
         if target != nil { endAim(reason: "camera stopped", zoomOut: false) }
         running = false
         camera?.frameHandler = nil
@@ -285,6 +293,50 @@ final class FindCamera: ObservableObject {
         clearLook(reason: "you asked")
     }
 
+    /// Ends the set (or a press waiting to start one), e.g. when the library opens over the camera.
+    func stopSet(reason: String) {
+        if sweep != nil { finishSweep(reason: reason) }
+        cancelPendingSet(reason: reason)
+    }
+
+    private func cancelPendingSet(reason: String) {
+        guard setPending else { return }
+        setPending = false
+        setRunning = false
+        stopSetTimer()
+        shotLog.add("AUTO SET cancelled before it started (\(reason))")
+        onSetEnded?()
+        showTip()
+    }
+
+    private func startSetTimer() {
+        guard setTimer == nil else { return }
+        setTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.setTick(time: CACurrentMediaTime()) }
+        }
+    }
+
+    private func stopSetTimer() {
+        setTimer?.invalidate()
+        setTimer = nil
+    }
+
+    /// The set's clock: whole-view shots, shots that can't be lined up, and a press that's been
+    /// waiting too long for something to be found. Never hangs on missing camera frames.
+    private func setTick(time: Double) {
+        if setPending, time - setPendingSince > Self.pendingGiveUp {
+            shotLog.add("AUTO SET: nothing found in \(Int(Self.pendingGiveUp)) s, starting with the whole view")
+            startSweep(time: time)
+            return
+        }
+        guard let s = sweep, time >= s.pausedUntil else { return }
+        if s.wholeView {
+            sweepWholeView(time: time)
+        } else if time - s.targetStart > Self.sweepShotTimeout {
+            easierSweepShot(time: time)
+        }
+    }
+
     /// Something to look again at (a result, a pick or a set).
     var canLookAgain: Bool { !options.isEmpty || target != nil || sweep != nil || setPending }
 
@@ -314,6 +366,7 @@ final class FindCamera: ObservableObject {
         if setPending {
             setPending = false
             setRunning = false
+            stopSetTimer()
             shotLog.add("AUTO SET cancelled before it started")
             showTip()
             return .cancelledSet
@@ -325,6 +378,8 @@ final class FindCamera: ObservableObject {
         if autoMode, target == nil, running {
             if options.isEmpty {
                 setPending = true
+                setPendingSince = time
+                startSetTimer()
                 setRunning = true
                 setProgress = 0
                 shotLog.add("AUTO SET pressed before a shot was found: starts as soon as one is")
@@ -342,6 +397,7 @@ final class FindCamera: ObservableObject {
         sweepCount += 1
         let pick = chosen ?? options.first
         sweep = Sweep(number: sweepCount, subject: pick?.subjectID, chosen: pick)
+        startSetTimer()
         setRunning = true
         setProgress = 0
         setCount = SetPlanner.steps.count
@@ -355,6 +411,8 @@ final class FindCamera: ObservableObject {
         let step = s.step
         let fresh = ShotFinder.candidates(finderInput(zoom: camera.zoom))
         var o = SetPlanner.frame(for: step, subject: s.subject, candidates: fresh, easier: s.easier)
+        // You tapped something it hadn't detected: that frame is the subject shot.
+        if s.subject == nil, let mine = s.chosen, mine.notes == "your own", step == .subject, s.easier == 0 { o = mine }
         // The whole view is already lined up at the widest zoom: no frame to follow.
         if let f = o, f.rect.width >= 0.999 { o = nil }
         s.targetStart = time
@@ -429,6 +487,10 @@ final class FindCamera: ObservableObject {
             return
         }
         // Zoom back out, then the next shot from what the camera sees then.
+        s.wholeView = false
+        s.trigger.reset()
+        s.angle.reset()
+        s.targetStart = time + 0.9
         s.pausedUntil = time + 0.9
         sweep = s
         aim = nil
@@ -459,6 +521,8 @@ final class FindCamera: ObservableObject {
 
     private func finishSweep(reason: String) {
         setRunning = false
+        setPending = false
+        stopSetTimer()
         guard let s = sweep else { onSetEnded?(); return }
         sweep = nil
         chosen = nil
@@ -473,6 +537,10 @@ final class FindCamera: ObservableObject {
         guard let camera else { return }
         var o = option
         if o.id == 0 { o.id = -1 }   // Your own.
+        // A pick ends any look still being found (a late model answer can't change it).
+        look.reset()
+        finding = false
+        pendingOptions = []
         target = o
         guide = AimGuide(lens: o.lens)
         aimStartTurn = (motion.snapshot.turnX, motion.snapshot.turnY)
@@ -538,10 +606,6 @@ final class FindCamera: ObservableObject {
         gyroGain = u.gyroGain
         lastHolds = u.holds
         lastScores = u.scores
-        if var s = sweep {
-            for (id, r) in u.rects { s.rects[id] = r }
-            sweep = s
-        }
         if let t = target, let r = u.rects[t.id] {
             // First move after picking.
             if let start = aimStartTurn, times.current?.firstMove == nil {
@@ -683,6 +747,7 @@ final class FindCamera: ObservableObject {
     /// Drops the result (and any pick) and starts looking again.
     private func clearLook(reason: String?) {
         if let reason, !options.isEmpty || finding { shotLog.add("LOOK AGAIN: \(reason)") }
+        if reason != nil, sweep == nil, !setPending { chosen = nil }
         look.reset()
         finding = false
         pendingOptions = []
@@ -727,7 +792,7 @@ final class FindCamera: ObservableObject {
                           sawImage: Bool, usedImage: Bool) {
         let rules = pendingOptions.first.map { o in String(format: "#1 %@ %@ (%.2f)", o.kind.rawValue, lensText(o.lens), o.score) } ?? "-"
         let input = usedImage ? "image + words" : (sawImage ? "words only (image not accepted)" : "words only")
-        let inTime = look.findingToken == token
+        let inTime = look.inTime(token: token, time: CACurrentMediaTime())
         guard let answer else {
             shotLog.add(String(format: "PICK rules %@ · model: no answer · model %.1f s (%@) · kept rules", rules, modelSeconds, input))
             if inTime, case .show(let t) = look.ready(token: token) { show(token: t, time: CACurrentMediaTime(), why: "rules (model gave no answer)") }
@@ -749,7 +814,13 @@ final class FindCamera: ObservableObject {
         shotLog.add(String(format: "PICK rules %@ · model #%@ \"%@\" tip \"%@\" · model %.1f s, view %.0f ms (%@) · %@",
                            rules, answer.choice.map { "\($0 + 1)" } ?? "-", answer.label ?? "-", answer.tip ?? "-",
                            modelSeconds, snapshotMs, input, verdict))
-        guard inTime else { return }
+        guard inTime else {
+            // Past the window: the rules' result shows as it is (if it hasn't already).
+            if case .show(let t) = look.ready(token: token, time: CACurrentMediaTime()) {
+                show(token: t, time: CACurrentMediaTime(), why: "rules (model too slow)")
+            }
+            return
+        }
         label = answer.label
         modelTip = answer.tip
         if case .show(let t) = look.ready(token: token) {
@@ -763,7 +834,7 @@ final class FindCamera: ObservableObject {
         let text: String
         let now = CACurrentMediaTime()
         if setPending {
-            text = "Finding your shot… it starts by itself"
+            text = "Hold still. It starts by itself."
         } else if let s = sweep, s.index < SetPlanner.steps.count, s.wholeView || now < s.wordsUntil || aim == nil {
             text = s.cue
         } else if let aim {
@@ -771,7 +842,8 @@ final class FindCamera: ObservableObject {
         } else if finding {
             text = "Finding your shot…"
         } else if !options.isEmpty {
-            let hint = autoMode ? (chosen != nil ? "Press once for 4 shots of it" : "Press once for 4 shots") : "Tap a dot, or just press"
+            let n = SetPlanner.steps.count
+            let hint = autoMode ? (chosen != nil ? "Press once for \(n) shots of it" : "Tap what they're about, or press for \(n)") : "Tap a dot, or just press"
             // Auto always says to press; the model's tip is for Manual.
             text = coaching && !autoMode ? (modelTip ?? hint) : hint
         } else if let since = noOptionsSince, CACurrentMediaTime() - since > 1.5 {

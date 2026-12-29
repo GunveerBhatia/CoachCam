@@ -79,7 +79,7 @@ final class PhotoStore: ObservableObject {
     /// Full originals kept in the app as a safety copy (see `originalsDirectory`).
     @Published private(set) var keptOriginals = (count: 0, bytes: Int64(0))
     /// Every photo taken in Klarity, newest first (the in-app library).
-    @Published private(set) var library = LibraryIndex()
+    @Published private(set) var catalog = LibraryIndex()
     private let libraryURL: URL
 
     let directory: URL
@@ -112,7 +112,7 @@ final class PhotoStore: ObservableObject {
         try? FileManager.default.createDirectory(at: self.framedDirectory, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: originalsDirectory, withIntermediateDirectories: true)
         libraryURL = directory.deletingLastPathComponent().appendingPathComponent("Klarity Library.json")
-        library = LibraryIndex.load(from: libraryURL)
+        catalog = LibraryIndex.load(from: libraryURL)
         reload()
         refreshKeptOriginals()
     }
@@ -429,10 +429,10 @@ final class PhotoStore: ObservableObject {
     func group(_ id: String, into group: String) { updateLibrary { $0.group(id, into: group) } }
 
     func updateLibrary(_ change: (inout LibraryIndex) -> Void) {
-        var copy = library
+        var copy = catalog
         change(&copy)
-        guard copy != library else { return }
-        library = copy
+        guard copy != catalog else { return }
+        catalog = copy
         do { try copy.save(to: libraryURL) } catch { Log.warn("Couldn't save the library list: \(error.localizedDescription)") }
     }
 
@@ -461,6 +461,7 @@ final class PhotoStore: ObservableObject {
                 if let frame = item.frame { try Self.writeVerified(Self.frameData(frame), to: url.appendingPathExtension("frame")) }
                 try Self.writeVerified(item.data, to: url)
                 pending.append(PendingPhoto(url: url, frame: item.frame))
+                updateLibrary { $0.add(url.lastPathComponent) }
                 Log.info("Wrote a photo that was held in memory: \(url.lastPathComponent)")
             } catch {
                 stillUnwritten.append(item)

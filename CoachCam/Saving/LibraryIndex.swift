@@ -67,10 +67,16 @@ struct LibraryIndex: Codable, Equatable {
     // MARK: Saving
 
     static func load(from url: URL) -> LibraryIndex {
-        guard let data = try? Data(contentsOf: url), let index = try? JSONDecoder().decode(LibraryIndex.self, from: data) else {
+        guard let data = try? Data(contentsOf: url) else { return LibraryIndex() }   // First run.
+        do {
+            return try JSONDecoder().decode(LibraryIndex.self, from: data)
+        } catch {
+            // Keep the unreadable list (never silently thrown away); start a new one.
+            let aside = url.deletingPathExtension().appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            try? FileManager.default.moveItem(at: url, to: aside)
+            Log.warn("Library list unreadable (\(error.localizedDescription)); kept as \(aside.lastPathComponent), starting fresh")
             return LibraryIndex()
         }
-        return index
     }
 
     func save(to url: URL) throws {

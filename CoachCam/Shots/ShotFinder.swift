@@ -145,6 +145,7 @@ enum ShotFinder {
         let subjects = input.subjects.filter { !$0.isScene }
         var notes: [String] = []
         var penalty = 0.0
+        var score0 = 0.0   // Bonuses found along the way.
 
         // How each subject sits, and the person rules.
         var whole: [StableSubject] = []
@@ -167,7 +168,8 @@ enum ShotFinder {
                 // (a frame may stop at the hips); for things it's always a fault.
                 if s.kind != .person {
                     // Bigger than this frame (a table, the floor): it can't fit, so it's the setting.
-                    if s.box.width > frame.width * 1.05 || s.box.height > frame.height * 1.05 {
+                    // (An animal is never the setting: half a dog is a cut dog.)
+                    if s.kind == .object, s.box.width > frame.width * 1.05 || s.box.height > frame.height * 1.05 {
                         penalty += 0.06
                     } else {
                         let big = s.box.area >= (subjects.map(\.box.area).max() ?? 0) * 0.35
@@ -175,11 +177,16 @@ enum ShotFinder {
                         notes.append("cuts \(s.kind)")
                     }
                 }
-            case .out: break
+            case .out:
+                // A bit of a pet poking into the frame (a paw, a tail) still reads as a cut pet.
+                if s.kind == .animal, s.box.intersection(frame).area > s.box.area * 0.03 {
+                    penalty += 0.2; notes.append("cuts animal")
+                }
             }
         }
 
-        let main = (whole + closeUps).max { importance($0) < importance($1) }
+        // A light source (a lamp, a blown window) is never the subject: it's the light.
+        let main = (whole + closeUps).filter { !isLightSource($0, input: input) }.max { importance($0) < importance($1) }
         let closeUp = main.map { m in closeUps.contains { $0.id == m.id } } ?? false
         let kind: ShotOption.Kind
         if let main {
@@ -239,6 +246,30 @@ enum ShotFinder {
             }
             if main.speed > 0.5 { penalty += (main.speed - 0.5) * 0.4; notes.append("moving") }
             if main.eyesOpen == false { penalty += 0.08; notes.append("eyes closed") }
+            // A person with the thing beside them (her bananas, his pizza): both in is the story.
+            if main.kind == .person, !closeUp {
+                let reach = main.box.insetBy(dx: -main.box.width * 0.6, dy: -main.box.height * 0.4)
+                for o in subjects where o.kind != .person && o.id != main.id && o.box.intersects(reach)
+                    && o.box.area >= main.box.area * 0.2 && o.box.area <= main.box.area * 5 {
+                    let inter = o.box.intersection(frame)
+                    let share = inter.isNull ? 0 : inter.area / o.box.area
+                    if share >= 0.5 { score0 += 0.05 * Double(min(1, share)); notes.append("with \(o.kind)") }
+                    break
+                }
+            }
+        }
+        // Part of someone else at the frame's edge (a leg, an arm) pulls the eye away.
+        for p in subjects where p.kind == .person && p.id != main?.id {
+            let inter = p.box.intersection(frame)
+            guard !inter.isNull, inter.area > 0 else { continue }
+            let share = inter.area / max(p.box.area, 1e-6)
+            let atViewEdge = p.box.minX < 0.01 || p.box.maxX > 0.99 || p.box.minY < 0.01 || p.box.maxY > 0.99
+            let atFrameEdge = inter.minX <= frame.minX + 0.01 || inter.maxX >= frame.maxX - 0.01
+            if main != nil, atViewEdge, atFrameEdge, inter.width < frame.width * 0.2 {
+                penalty += 0.1; notes.append("stray person at edge")
+            } else if main == nil, cutByEdge(p.box, frame) || share < 0.85 && atViewEdge {
+                penalty += 0.15
+            }
         }
         // Lenses: the ultra-wide is softer at the edges; long digital zoom is softer.
         if lens < 0.99 { penalty += 0.04 }
@@ -246,9 +277,8 @@ enum ShotFinder {
         // Never the ultra-wide for a close face.
         if lens < 0.99, input.faces.contains(where: { $0.height > 0.12 }) { return nil }
         // The whole place with people cut by its edge looks wrong.
-        if main == nil { for p in subjects where p.kind == .person && cutByEdge(p.box, frame) { penalty += 0.15 } }
 
-        var score = parts.reduce(0) { $0 + $1.1 * $1.2 } - penalty
+        var score = parts.reduce(0) { $0 + $1.1 * $1.2 } - penalty + score0
         // People first; and their whole body (the action, the outfit) beats a cut when it fits.
         if let main, main.kind == .person {
             score += 0.05
@@ -258,6 +288,17 @@ enum ShotFinder {
         for (name, v, _) in parts where ["lines", "tone", "layers", "setting"].contains(name) && v > 0.7 { notes.append(name) }
         return ShotOption(kind: kind, rect: frame, lens: lens, score: score, subjectID: main?.id, subjectKind: main?.kind,
                           notes: notes.joined(separator: ", "))
+    }
+
+    /// A lamp, a blown window: brighter than a subject can be (nearly white all over).
+    static func isLightSource(_ s: StableSubject, input: Input) -> Bool {
+        guard s.kind == .object, s.box.area < 0.12 else { return false }
+        if let l = s.luma, l > 0.88 { return true }
+        // Its brightest small cell burnt out (the bulb, the window glass).
+        guard let image = input.image else { return false }
+        let top = Double(image.cells(s.box, columns: 4, rows: 4).compactMap { $0 }.max() ?? 0)
+        let mean = image.mean(s.box) ?? 255
+        return top > 236 || top > 215 && top - mean > 50   // a hot centre: the bulb in a lamp
     }
 
     static func importance(_ s: StableSubject) -> Double {
@@ -347,9 +388,12 @@ enum ShotFinder {
             penalty += (1 - cut) * 0.3
             notes.append(String(format: "cut %.2f", c))
             // Arms cut by the sides only work when tight (head and shoulders, chest).
-            portrait = !sidesCut || c <= 0.45
-            if sidesCut, c > 0.45 { penalty += 0.25; notes.append("sides cut") }
-            if room > 0.22 { penalty += Double(room - 0.22) * 0.8; notes.append("too much headroom") }
+            portrait = !sidesCut || c <= 0.62
+            // Arms out past the frame are fine to the waist; below that it looks cut.
+            if sidesCut, c > 0.45 { penalty += c > 0.62 ? 0.25 : 0.08; notes.append("sides cut") }
+            // Cut below and lots of empty space above: the face sinks. Eyes belong up top.
+            if room > 0.26 { return nil }
+            if room > 0.18 { penalty += Double(room - 0.18) * 2.5; notes.append("too much headroom") }
         }
         return (penalty, portrait && top >= frame.minY - 0.002 || frame.minY <= 0.002 && portrait)
     }
@@ -514,7 +558,8 @@ extension ShotFinder {
             for j in 0..<6 {
                 for i in 0..<6 {
                     let r = CGRect(x: CGFloat(i) / 6, y: CGFloat(j) / 6, width: 1.0 / 6, height: 1.0 / 6)
-                    if let m = image.mean(r), m - all > 45, m > (best?.1 ?? 0) { best = (r, m) }
+                    // Light falling on things, not the source: lifted but not burnt out.
+                    if let m = image.mean(r), m - all > 45, m < 230, m > (best?.1 ?? 0) { best = (r, m) }
                 }
             }
             brightSpot = best?.0

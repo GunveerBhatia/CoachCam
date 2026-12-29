@@ -39,23 +39,28 @@ final class LookSessionTests: XCTestCase {
 
     /// 10 seconds of normal hand shake after the result is shown: zero changes.
     func testTenSecondsOfHandShakeChangeNothing() {
-        var rng = SeededRandom(seed: 7)
-        var look = LookSession()
-        var t = 0.0
-        while !look.isShown, t < 3 { _ = look.update(time: t, steady: true); t += 0.125 }
-        XCTAssertTrue(look.isShown)
-        var changes = 0
-        let end = t + 10
-        var turn = 0.0
-        while t < end {
-            // Hand shake: the phone wobbles a few degrees, the rate crosses "steady" often.
-            turn = abs(turn * 0.9 + rng.gaussian() * 0.02)
-            let steady = abs(rng.gaussian()) < 1
-            let onScreen = true
-            if look.update(time: t, steady: steady, turnSinceShown: min(turn, 0.15), bestOnScreen: onScreen) != .none { changes += 1 }
-            t += 0.125
+        for seed in 1...20 {
+            var rng = SeededRandom(seed: UInt64(seed))
+            var look = LookSession()
+            var t = 0.0, x = 0.0, y = 0.0
+            var shownAt: Double?
+            var changes = 0
+            // Shaking from the start: the phone wobbles a degree or two around where it points
+            // (it drifts back), and the rate reads "not steady" about a third of the time.
+            while t < 13 {
+                x = x * 0.85 + rng.gaussian() * 0.012
+                y = y * 0.85 + rng.gaussian() * 0.012
+                let steady = abs(rng.gaussian()) < 1
+                let turn = shownAt == nil ? 0 : abs(x) + abs(y)
+                let action = look.update(time: t, steady: steady, turnSinceShown: turn)
+                if shownAt != nil, action != .none { changes += 1 }
+                if shownAt == nil, case .show = action { shownAt = t }
+                t += 0.125
+            }
+            XCTAssertNotNil(shownAt, "seed \(seed): found a shot while held by hand")
+            XCTAssertLessThan(shownAt ?? 99, 4, "seed \(seed): found within 4 s")
+            XCTAssertEqual(changes, 0, "seed \(seed): nothing changed after it was shown")
         }
-        XCTAssertEqual(changes, 0)
     }
 
     /// Clearly pointing somewhere else for over a second looks again; a quick glance doesn't.
@@ -92,8 +97,23 @@ final class LookSessionTests: XCTestCase {
         _ = look.update(time: 0.4, steady: true)
         XCTAssertNotNil(look.findingToken)
         _ = look.update(time: 0.5, steady: false)
-        XCTAssertNil(look.findingToken)
+        XCTAssertNotNil(look.findingToken, "one shaky frame doesn't cancel it")
+        _ = look.update(time: 0.6, steady: true)
+        _ = look.update(time: 0.7, steady: false)
+        _ = look.update(time: 0.85, steady: false)
+        _ = look.update(time: 1.05, steady: false)
+        XCTAssertNil(look.findingToken, "really moving does")
         XCTAssertFalse(look.isShown)
+    }
+
+    /// The model's answer after the 1 s window changes nothing: the rules' result shows.
+    func testLateModelAnswerIsTooLate() {
+        var look = LookSession()
+        _ = look.update(time: 0, steady: true)
+        guard case .find(let t) = look.update(time: 0.4, steady: true) else { return XCTFail("should find") }
+        XCTAssertTrue(look.inTime(token: t, time: 1.3))
+        XCTAssertFalse(look.inTime(token: t, time: 1.6))
+        XCTAssertEqual(look.ready(token: t, time: 1.6), .show(token: t))
     }
 
     /// The frames glide toward where the tracker puts them instead of jumping.
@@ -151,6 +171,10 @@ final class SetPlannerTests: XCTestCase {
         var fired = false
         for k in 0...60 { if lazy.update(time: Double(k) * 0.1, turnX: 0, turnY: 0, rotationRate: 0.05) { fired = true } }
         XCTAssertTrue(fired, "never hangs")
+        var shaky = SetPlanner.AngleTrigger()
+        var firedShaky = false
+        for k in 0...120 { if shaky.update(time: Double(k) * 0.1, turnX: 0, turnY: 0, rotationRate: 0.8) { firedShaky = true } }
+        XCTAssertTrue(firedShaky, "a phone that never stops moving still ends the set")
     }
 }
 
@@ -184,13 +208,13 @@ final class LibraryIndexTests: XCTestCase {
         let store = PhotoStore(directory: dir, library: FakePhotoLibrary(access: .allowed))
         let kept = await store.keep(Data([0xFF, 0xD8, 1, 2, 3]), fileExtension: "jpg")
         let id = try XCTUnwrap(kept?.id)
-        XCTAssertEqual(store.library.entries.first?.id, id)
+        XCTAssertEqual(store.catalog.entries.first?.id, id)
         store.group(id, into: "set-x")
-        XCTAssertEqual(store.library.entries.first?.group, "set-x")
+        XCTAssertEqual(store.catalog.entries.first?.group, "set-x")
         let again = PhotoStore(directory: dir, library: FakePhotoLibrary(access: .allowed))
-        XCTAssertEqual(again.library.entries.first?.id, id, "the list is still there after a restart")
+        XCTAssertEqual(again.catalog.entries.first?.id, id, "the list is still there after a restart")
         again.deleteFromApp(id)
-        XCTAssertTrue(again.library.entries.isEmpty)
+        XCTAssertTrue(again.catalog.entries.isEmpty)
         XCTAssertNil(again.fileURL(for: id))
     }
 }

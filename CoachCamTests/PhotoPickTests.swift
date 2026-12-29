@@ -83,6 +83,24 @@ final class PhotoPickTests: XCTestCase {
 
     /// The blanket: a big thing spilling off the bed, sunlight on the floor beside it. Build 53
     /// cropped into it; the first pick now shows its whole shape, the floor and the light.
+    /// A lamp or a blown window is the light, never the subject (photographer, Build A).
+    func testALightSourceIsNeverTheSubject() throws {
+        for s in try Self.scenes() where s.name == "night" || s.name == "bed2" {
+            let first = try XCTUnwrap(ShotFinder.options(Self.input(s)).first)
+            if let id = first.subjectID, let subject = s.subjects.first(where: { $0.id == id }) {
+                XCTAssertFalse(ShotFinder.isLightSource(subject, input: Self.input(s)), "\(s.name): the lamp/window was the subject")
+            }
+        }
+    }
+
+    /// Never only a fragment of a pet: the dog photo isn't a frame of the frisbee with half a dog.
+    func testAPetIsNeverCutToAFragment() throws {
+        for s in try Self.scenes() where s.name == "dog" {
+            let first = try XCTUnwrap(ShotFinder.options(Self.input(s)).first)
+            XCTAssertFalse(first.notes.contains("cuts animal"), first.notes)
+        }
+    }
+
     func testABlanketSpillingOffTheBedIsShownWhole() {
         var px = [Float](repeating: 70, count: 96 * 128)
         for y in 58..<120 { for x in 8..<90 { px[y * 96 + x] = Float(120 + ((x * 7 + y * 3) % 23)) } }   // blanket

@@ -407,3 +407,92 @@ Only a real iPhone proves: VoiceOver reads the actions; Bloom on bright skin doe
 ## Photographer re-review 3
 
 APPROVE. Dusk −0.35 and Bloom +0.35 on faces are close enough; the ±0.5 cap stops stacking. Tide −0.25 is justified by the ΔE measurement.
+
+## Build A — Tester
+
+Read 376739e by code (no Mac here). **REJECT.** It can't compile, and Manual can go dead or shoot by itself. Most severe first:
+
+1. **Build is red.** PhotoStore.swift:82 `library` (LibraryIndex) and :95 `library` (PhotoLibraryWriting) have the same name. Fix: rename the writer to `photos` (`library.saveImage…` at :168, :292, :296, :305, :373, :383, :401, :417).
+2. **Build is red.** FindCamera.swift:541-544 writes `s.rects`, but `Sweep` has no `rects`. Fix: delete the four lines.
+3. **Manual shutter does nothing; Manual shoots by itself.** In Auto, press before anything is found (`setPending`), then switch to Manual. The `autoMode` didSet (FindCamera.swift:49-56) only ends a running `sweep`. The next Manual press returns `.cancelledSet` (:314), so no photo is taken. If you don't press, `show()` (:679) starts a 4-shot set in Manual. Fix: in didSet, `if setPending { setPending = false; setRunning = false; onSetEnded?() }`.
+4. **Manual tap while "Finding your shot" breaks the aim.** `startAim` (:472) doesn't cancel the find. The model answer then sets `label` (:753) and calls `show()`. `show()` runs `places.hold(options…)` (:670), which drops the held target, so the aim freezes and the label changes after you picked. Fix: in `startAim`, run `look.reset(); finding = false; pendingOptions = []`.
+5. **The set can hang forever.** (a) The angle step has no hard timeout. `AngleTrigger` only fires when the phone is `held` (SetPlanner.swift:81), so walking or shaky hands never get it. (b) Whole-view steps only move on analyser frames (FindCamera.swift:608). At critical heat the analysis rate is 0 (ThermalPolicy), so they never shoot. (c) Framed steps only time out inside the tracker callback, and only when it returns the target's rect (:545, :561). Fix: run sweep timeouts from a 0.25 s main-thread Timer, and add `|| time - s.targetStart > sweepShotTimeout` for the angle step too.
+6. **Duplicate shot / skipped step.** `nextSweepShot` (:422-445) keeps `wholeView = true`, the fired `trigger.since` and the old `targetStart`. `pausedUntil` is in frame time, but the 0.9 s `asyncAfter` uses the wall clock. A frame that lands in the gap fires the next step at once, during the zoom-out. Fix: in `nextSweepShot`, set `s.wholeView = false; s.trigger.reset(); s.angle.reset()`.
+7. **The set keeps shooting behind the Library.** Tapping the thumbnail mid-set opens a fullScreenCover (ShootScreen.swift:81, :371), scenePhase stays `.active`, and Auto keeps shooting while you browse. Fix: finish the set (or `find.stop()`) when the Library, Settings or a viewer opens.
+8. **Backgrounding with a pending set** leaves `setRunning = true`, and `onSetEnded` never fires (FindCamera.swift:202). Fix: same as #3, in `stop()`.
+9. **A pending set can say "it starts by itself" forever.** This happens when nothing is found (blank wall, dark, critical heat; :641, :765). Fix: after 3 s pending, start with whole-view steps (subject nil).
+10. **One shaky frame cancels "Finding".** See LookSession.swift:58-62. Under the hand-shake model in our own test (about 32% of frames unsteady), all 8 frames of the 1 s wait stay steady only about 5% of the time, so the words flicker and the result rarely shows. Fix: abort only after more than 0.3 s unsteady, or when the turn since finding started exceeds `awayTurn`.
+11. **Auto: tapping something that wasn't detected is ignored.** `Sweep.chosen` is never read, and `subjectID == nil` means "any subject" (FindCamera.swift:344, SetPlanner.swift:31). The tip still says "Press once for 4 shots of it". Fix: when `subjectID` is nil, use `chosen.rect` for .subject and a 2× crop of it for .detail.
+12. **`chosen` survives look-again and camera flip** (:215, :603). The new `SubjectStabilizer` restarts IDs at 1 (SubjectStabilizer.swift:53), so the next set follows the wrong thing. Fix: `chosen = nil` in `clearLook` when `reason != nil`.
+13. **Library Share can send the wrong photo.** `loadShare` (LibraryView.swift:303-307) races when you swipe: a slow earlier load overwrites the image for the current photo. Fix: assign only `if current?.id == c.id`.
+14. **Photos saved after "storage full" never reach the library.** `retryUnwritten` (PhotoStore.swift:463) doesn't add them. Fix: `updateLibrary { $0.add(url.lastPathComponent) }`.
+15. **Delete during a save, or mid-set.** `deleteFromApp` (PhotoStore.swift:443) can run while `flush` is saving that photo, so the dialog says "only in Klarity" and the photo still lands in Photos. Deleting a held-back set photo that was the best means the others are discarded (ShootScreen.swift:170). Fix: no Delete while `isSaving` or `heldBack.contains(id)`, and recompute `best` from the files that still exist.
+16. **Library is slow.** `entries` runs a PHAsset fetch per entry, several times per render (LibraryView.swift:41, :144-145, :211). Fix: cache an `alive` set in `LibraryLoader` after `prune()`.
+17. **The 1 s model deadline isn't a hard 1 s.** It's only checked on analysed frames. At heat level 2 an answer at about 1.5 s still changes the frame; at level 3 the rules never show. Fix: in `received`, require `CACurrentMediaTime() < deadline`, and show from a timer.
+18. **A corrupt Klarity Library.json is silently emptied, then overwritten** (LibraryIndex.swift:70). Fix: log it and rename the bad file before starting fresh.
+
+What I checked and found sound: `onSetEnded` fires once per running set (stop, Manual, flip, background, done; cancel fires zero, and the screen handles that). A late answer for an old token changes nothing. `show` runs once per token. `flush` still deletes the app copy only after Photos confirms. Library deletes go through a confirmation dialog, and Photos asks again. The library list survives a restart (tested).
+
+**Tests don't reach the bugs.** FindOnceTests covers the pure `LookSession` and `SetPlanner`; every bug from #3 to #12 is in the FindCamera glue. The hand-shake test caps the turn at 0.15, under `awayTurn` 0.3, so it can't fail, and it shakes only after the result is shown, never while finding. The AngleTrigger "never hangs" test uses a steady phone (0.05 rad/s). With 0.5 rad/s it would fail. PhotoPickTests runs the real ShotFinder, but on hand-labelled COCO boxes (perfect detection, no Vision, no stabilizer). People are skipped in the cut check (:65), so cut-off heads are untested. Fix: move the Sweep into a pure `SetRun` with an injected clock, and test these cases: never lines up → at least 3 photos; phone always moving → still ends; Stop → ended once; Manual while pending → no shot. Also assert the face boxes are whole in PhotoPickTests.
+
+**Challenges.**
+- **iOS developer:** two compile errors were pushed as "Build A", and the set's timing runs off camera callbacks. Push only after a full read-through, and run all timeouts from a clock.
+- **Everyday user / Designer:** opening the library now brings up a second, full-library Photos prompt (new NSPhotoLibraryUsageDescription in project.yml; the comment above it is stale). If you answer "Don't Allow", every saved photo disappears from Klarity. Either accept that with clear words, or keep small in-app thumbnails so the library works without read access.
+
+**Only a real iPhone proves:** gyro drift doesn't trip look-again (0.3 rad) while you hold still; real model latency against the 1 s window; the tracker keeps updating through zooms; heat levels; haptics and sound. "Green" is the most that can be said from CI, and run 57 will be red.
+
+## Build A — Photographer (relayed by the iOS developer; the subagent had no append tool)
+
+REJECT, small fixes. The blanket complaint is fixed: bed, livingroom, desk, messyroom, family,
+market, nightstreet and mountain open on the whole place. 19 of 25 first picks good. Fix:
+1. kitchen regresses (window on top, girl cut at the chest): stronger headroom penalty.
+2. woman: the bananas (the story) left out; frame person + nearby thing together.
+3. night: a blown street lamp at 2× isn't a photo; a light source can't be the subject.
+4. bed2: picks the blown window; the bright-spot bonus should reward light falling on things,
+   not a clipped source.
+5. dog: the 0.5× includes a stray trouser leg; penalise fragments of other people at the edge.
+6. breakfast (minor): show the patty and hash browns. SetPlanner "angle" instead of "light": agree.
+
+## Build A — Everyday user (relayed)
+
+APPROVE. Frames no longer jump; one press for 4 is easy; the library works like Photos.
+Picks: new 18, old 3 (breakfast, food, kitchen close-ups), same 4. Worry: 13 of 25 new picks are
+the whole 0.5× view. Confusing: Look again icon (two arrows) reads as flip/refresh and greys out
+with no reason; nothing says a tap in Auto chooses the subject; Options and Edit share the slider
+icon; empty slots after a short set look like failure; library can't swipe down to close.
+
+## Build A — Designer (relayed)
+
+REJECT until: (1) shutter off-centre (46 pt vs 64 pt sides); (2) panning a zoomed photo also flips
+the page; (3) the tip line truncates at large text and reuses "Finding your shot" after the press;
+(4) selection haptic on every library page. Nice-to-haves: one delete prompt for Photos items;
+no thumbnail pop for set shots; "4" from the planner; disabled Share as a real button; errors in
+ink; cap bottom-bar text size.
+
+## Build A — iOS developer: what changed after the reviews
+
+- Photographer: light sources (a hot, clipped centre) can never be the subject; the bright-spot
+  bonus only counts light that isn't burnt out; cut-below headroom > 0.26 is refused and > 0.18
+  costs 2.5× more; arms past the frame are fine down to the waist; a person + the thing beside them
+  gets a "with" bonus; a fragment of another person at the frame edge costs 0.1; an animal is never
+  "the setting" and a frame with a fragment of a pet is penalised. Now: night → whole view (lamp
+  out), bed2 → whole view (bed and window), dog → whole view. Kitchen and woman unchanged with the
+  hand-drawn boxes (the stall box is the whole bottom of the view); logged as open.
+- Everyday user: kept the owner's rule (close-ups are options, not the first pick) over the
+  breakfast/food/kitchen preference — the owner's brief says so explicitly. Icon → viewfinder,
+  label bigger; Look again hides when there's nothing to redo; tip "Tap what they're about, or press
+  for 4"; slots shrink to the photos taken when the set ends; Options → ellipsis; library: swipe
+  down to close, grid toggle back icon → photo.
+- Designer: all four blockers fixed (64 pt last-photo slot; `.scrollDisabled(zoomed)` with clamped
+  pan and spring snap-back; tip "Hold still. It starts by itself." on 2 lines capped at xxxLarge;
+  library haptic removed) and all nice-to-haves.
+- Tester: both compile errors fixed (`catalog`, `s.rects` removed). Early press then Manual / stop /
+  flip cancels the pending set (onSetEnded once). Tapping in Manual ends any look being found. The
+  set runs on a 0.25 s timer (timeouts, whole-view shots); the angle step shoots after 10 s no
+  matter what; after 3 s with nothing found it starts with the whole view; trigger/angle/wholeView
+  reset between shots. Any screen over the camera stops the set. One shaky frame no longer cancels
+  finding (0.3 s does). A tapped undetected thing is the set's subject frame. `chosen` clears on
+  look-again. Share race, recovered photos in the library, delete blocked while saving or held back,
+  Photos lookups cached, model deadline checked by the clock, unreadable library file kept aside.
+  Tests: hand-shake test now shakes from the start with an uncapped turn over 20 seeds; "never
+  stops moving" angle test; late-answer test; light-source and pet-fragment photo tests.

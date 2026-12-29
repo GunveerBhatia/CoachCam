@@ -39,7 +39,10 @@ struct LookSession {
     private(set) var phase: Phase = .waiting
     private var steadySince: Double?
     private var awaySince: Double?
+    private var shakySince: Double?
     private var token = 0
+    /// One shaky frame doesn't cancel finding; this long of movement does.
+    var shakeFor = 0.3
 
     /// Call on every analysed frame.
     /// - steady: the phone is turning slowly (not the strict Auto trigger, just "held").
@@ -48,18 +51,31 @@ struct LookSession {
     mutating func update(time: Double, steady: Bool, turnSinceShown: Double = 0, bestOnScreen: Bool = true) -> Action {
         switch phase {
         case .waiting:
-            guard steady else { steadySince = nil; return .none }
+            // Held by hand: a shaky frame now and then is still "held"; 0.3 s of movement isn't.
+            if !steady {
+                if shakySince == nil { shakySince = time }
+                if time - (shakySince ?? time) > shakeFor { steadySince = nil }
+                return .none
+            }
+            shakySince = nil
             if steadySince == nil { steadySince = time }
             guard time - (steadySince ?? time) >= steadyFor else { return .none }
             token += 1
             phase = .finding(token: token, deadline: time + modelWait)
+            shakySince = nil
             return .find(token: token)
         case .finding(let t, let deadline):
             if !steady {
-                // Moved before anything was shown: start over once steady again.
-                phase = .waiting
-                steadySince = nil
-                return .none
+                // Moved (for real, not one shaky frame) before anything was shown: start over.
+                if shakySince == nil { shakySince = time }
+                if time - (shakySince ?? time) > shakeFor {
+                    phase = .waiting
+                    steadySince = nil
+                    shakySince = nil
+                    return .none
+                }
+            } else {
+                shakySince = nil
             }
             if time >= deadline {
                 phase = .shown
@@ -79,8 +95,14 @@ struct LookSession {
     }
 
     /// The model answered (or there's no model): show now, if it's still the same look.
-    mutating func ready(token t: Int) -> Action {
-        guard case .finding(let current, _) = phase, current == t else { return .none }
+    mutating func ready(token t: Int, time: Double? = nil) -> Action {
+        guard case .finding(let current, let deadline) = phase, current == t else { return .none }
+        // A hard deadline: an answer after it doesn't change the result (the rules' is shown).
+        if let time, time > deadline + 0.05 {
+            phase = .shown
+            awaySince = nil
+            return .show(token: t)
+        }
         phase = .shown
         awaySince = nil
         return .show(token: t)
@@ -91,6 +113,13 @@ struct LookSession {
         phase = .waiting
         steadySince = nil
         awaySince = nil
+        shakySince = nil
+    }
+
+    /// Whether `time` is still within the model's window for this look.
+    func inTime(token t: Int, time: Double) -> Bool {
+        guard case .finding(let current, let deadline) = phase, current == t else { return false }
+        return time <= deadline + 0.05
     }
 
     /// The token of the look being found, if any.

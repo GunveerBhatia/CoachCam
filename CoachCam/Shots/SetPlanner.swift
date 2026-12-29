@@ -64,7 +64,7 @@ enum SetPlanner {
     struct AngleTrigger {
         var moveTurn = 0.12
         var hold = 0.5
-        /// Shoots anyway after this long (a set never hangs).
+        /// Shoots once held after this long, and regardless after twice this (never hangs).
         var giveUp = 5.0
         private var start: (time: Double, x: Double, y: Double)?
         private var moved = false
@@ -78,7 +78,9 @@ enum SetPlanner {
             if abs(turnX - s.x) + abs(turnY - s.y) > moveTurn { moved = true }
             if rotationRate < 0.15 { if steadySince == nil { steadySince = time } } else { steadySince = nil }
             let held = steadySince.map { time - $0 >= hold } ?? false
-            return held && (moved || time - s.time >= giveUp)
+            // After giveUp, a moment of stillness is enough; after twice that, it shoots anyway
+            // (a phone that never stops moving still ends the set).
+            return held && (moved || time - s.time >= giveUp) || time - s.time >= giveUp * 2
         }
 
         mutating func reset() { start = nil; moved = false; steadySince = nil }
