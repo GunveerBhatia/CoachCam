@@ -165,6 +165,8 @@ jobs:
         run: |
           UDID=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next((x["udid"] for v in d.values() for x in v), ""))')
           mkdir -p screenshots
+          # The simulator has no camera; grant it so the permission prompt doesn't cover the screens.
+          xcrun simctl privacy "$UDID" grant camera com.gunveer.coachcam || true
           for screen in shoot drawer results darkroom; do
             xcrun simctl terminate "$UDID" com.gunveer.coachcam || true
             xcrun simctl launch "$UDID" com.gunveer.coachcam -demo "$screen" || continue

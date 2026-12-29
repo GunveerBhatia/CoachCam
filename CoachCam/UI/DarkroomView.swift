@@ -205,9 +205,38 @@ struct DarkroomView: View {
         return CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
     }
 
+    /// Where each label goes: near the start of its scribble, inside the photo, and never on
+    /// top of another label.
+    static func labelSpots(_ starts: [CGPoint], in fit: CGRect) -> [CGPoint] {
+        let halfWidth: CGFloat = 60, rowHeight: CGFloat = 30
+        var spots = starts.map {
+            CGPoint(x: min(max($0.x, fit.minX + halfWidth), fit.maxX - halfWidth),
+                    y: min(max($0.y - 18, fit.minY + 16), fit.maxY - 16))
+        }
+        for i in spots.indices {
+            var moved = true, tries = 0
+            while moved, tries < 8 {
+                moved = false
+                tries += 1
+                for j in 0..<i where abs(spots[j].x - spots[i].x) < halfWidth * 2 && abs(spots[j].y - spots[i].y) < rowHeight {
+                    // Move below the other one, or above it when there's no room below.
+                    let below = spots[j].y + rowHeight
+                    spots[i].y = below <= fit.maxY - 16 ? below : spots[j].y - rowHeight
+                    moved = true
+                }
+            }
+        }
+        return spots
+    }
+
     @ViewBuilder
     private func scribbles(in fit: CGRect) -> some View {
         let plan = session.currentPlan
+        let spots = Self.labelSpots(plan.map { e in
+            Scribble.points(for: e, seed: session.planIndex).first.map {
+                CGPoint(x: fit.minX + $0.x * fit.width, y: fit.minY + $0.y * fit.height)
+            } ?? CGPoint(x: fit.midX, y: fit.midY)
+        }, in: fit)
         ForEach(plan) { e in
             let index = plan.firstIndex(of: e) ?? 0
             let visible = playing.map { index <= $0 } ?? true
@@ -222,15 +251,14 @@ struct DarkroomView: View {
                     .stroke(Theme.ink.opacity(isOff ? 0.25 : (playing == nil ? 0.55 : 0.9)),
                             style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round, dash: isOff ? [4, 6] : []))
                     .allowsHitTesting(false)
-                if let first = pts.first {
+                if !pts.isEmpty, index < spots.count {
                     Text(e.label)
                         .font(.caption.weight(.semibold))
                         .strikethrough(isOff)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(Theme.chipBackground, in: Capsule())
                         .foregroundStyle(Theme.ink.opacity(isOff ? 0.5 : 1))
-                        .position(x: min(max(first.x, fit.minX + 44), fit.maxX - 44),
-                                  y: min(max(first.y - 18, fit.minY + 14), fit.maxY - 14))
+                        .position(spots[index])
                         .opacity(drawing ? Double(drawn) : 1)
                         .allowsHitTesting(false)
                         .accessibilityLabel(e.label + (isOff ? ", off" : ""))

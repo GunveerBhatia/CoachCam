@@ -127,6 +127,19 @@ final class LookDifferenceTests: XCTestCase {
 }
 
 final class DarkroomTests: XCTestCase {
+    func testLabelsNeverOverlapOrLeaveThePhoto() {
+        let fit = CGRect(x: 0, y: 100, width: 390, height: 520)
+        let starts = [CGPoint(x: 150, y: 250), CGPoint(x: 160, y: 262), CGPoint(x: 389, y: 400), CGPoint(x: 150, y: 615)]
+        let spots = DarkroomView.labelSpots(starts, in: fit)
+        XCTAssertEqual(spots.count, starts.count)
+        for (i, a) in spots.enumerated() {
+            XCTAssertTrue(fit.insetBy(dx: 59, dy: 15).contains(a), "label \(i) at \(a) leaves the photo")
+            for b in spots[..<i] {
+                XCTAssertFalse(abs(a.x - b.x) < 120 && abs(a.y - b.y) < 30, "labels overlap: \(a) and \(b)")
+            }
+        }
+    }
+
     private func plan(_ grid: ColorGrid, variant: Int = 0) -> (DarkroomScene, [AreaEdit]) {
         let scene = DarkroomPlan.scene(grid, subject: CGRect(x: 0.3, y: 0.35, width: 0.3, height: 0.5), faces: [])
         return (scene, DarkroomPlan.plan(scene, variant: variant, grid: grid))
