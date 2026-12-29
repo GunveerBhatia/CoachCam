@@ -1,3 +1,86 @@
+# Klarity — Spec v4 (2026-12-29, overnight brief)
+
+> **Source of truth. Overrides v3 below, CLAUDE.md and every earlier "stop and wait" rule.**
+> v3 (below) still applies only where v4 says nothing. Decisions made while working alone
+> are logged in `docs/DECISIONS.md`. The photo rules are in `docs/photo-playbook.md`.
+
+## How to work (owner asleep, no questions)
+- Never ask. Pick the simplest option that fits the goal; log it in docs/DECISIONS.md.
+- Work in order. After each step: tests pass, build green, publish a numbered .ipa, continue.
+  Never break the last good build.
+- Stuck on one thing after 4 real attempts: simpler fallback, log it, move on.
+- No Mac runner: re-run with longer waits, keep coding meanwhile.
+- Commit and push often to the current branch. Don't merge to main, force push, delete
+  releases, add paid services, or put keys or the owner's photos in this public repo.
+- Photographer, Everyday User, Designer and Tester review each step; fix what they'd reject.
+- Simulated results are not proof. Be honest about what only the iPhone can show.
+
+## Product
+Klarity: point the phone, do what it says, get a photo that looks professional. A first-time
+user needs no explanation. One main action per screen.
+
+## Look
+Near-black, warm white, no accent colour, native iOS feel. Full-width 3:4 camera. Below it: one
+tip line, Auto/Manual text switch, then last photo, shutter, options button (a drawer: coaching,
+show the edit, grid, sounds, save only the best). Springy motion, light haptics, quiet original
+sounds. The owner's clickable prototype: "Klarity sweep prototype" artifact. Third-party app
+screenshots are for flow and speed only: never copy their name, icons, colours, wording or
+filter names.
+
+## Step 1: Find the shot (most effort)
+Build 40 took 30+ s to lock (a new VNTrackObjectRequest on every zoom change). A target is a
+PLACE IN THE SCENE plus a LENS, not a tracked object.
+- Hold still and it looks by itself. Score many candidate frames, each exactly the size of a real
+  lens view (1x, 2x, 4x, 8x) seen from the current view.
+- Judge: clear subject, good light, clean background, nothing blocking, balance. Reject blur,
+  cut-off heads, clutter, near-duplicates (playbook).
+- Show the best frame plus dots for up to 3 other good shots. Tap a dot to switch. Tap anywhere
+  to make your own.
+- Short label (2–4 words) and one tip (≤ 6 words) from the on-device Foundation Model when
+  available; it picks from numbered frames, never gives coordinates. Never wait for it. Never
+  change the frame once the user starts moving. Everything works without it.
+- Hold the target in place with motion sensors plus image matching. Re-check people a few times
+  a second.
+- Centre mark and thin dotted line. Zoom ONCE, smoothly, when close. Lined up: corner marks,
+  click, haptic, "Ready".
+- Manual NEVER shoots by itself. The shutter always works. What fills the screen is the photo.
+- The picker is swappable (an online model can be compared later).
+- Targets: frame within 1 s, Ready within 3 s, 8 of 10 tries. Log the time of every step;
+  Share log button. Test image matching on real, freely licensed video with panning and zooming.
+
+## Step 2: Auto
+One press takes 3–4 truly different shots: wide, subject, detail, light. The user only moves
+the phone; it guides, zooms, shoots, zooms out and points to the next. Fewer if the scene is
+boring. Press again to stop. Kept together as one set. Setting: save all, or only the best.
+
+## Step 3: Darkroom + presets
+- Presets: 8 original looks, instant, no scribbles. Best fit first, adapted to the photo.
+  Strength slider, hold for original.
+- Darkroom (separate screen): finds light direction, subject, background, foreground; edits 3–5
+  areas (calm bright spots, lift the subject, glow toward the light, deepen edges). Each edit is
+  shown as a hand-drawn scribble with a short label over the REAL area, about 5 s, tap to skip.
+  Refresh gives a clearly different edit; earlier ones stay reachable. Tap an area afterwards to
+  turn that edit off. Before showing, compare with the original and pull back anything fake
+  (skin colour, halos, crushed blacks, oversaturation). Test on several skin tones. Always keep
+  the original.
+
+## Step 4: Pass the phone (only if 1–3 are solid)
+In the drawer: frame a shot and save it as the target; someone else follows the same guide to
+that exact framing; it says Ready; they press.
+
+## Don't build
+Inspo/Recreate, themes, collages, voice, pose advice.
+
+## Last hour
+Stop adding. Fresh install in the simulator, try every button, review screenshots of every
+screen, fix what looks off, remove anything half-finished.
+
+## Morning note
+1) the one build to install with a direct .ipa link; 2) what works, what's rough, what isn't
+done; 3) what's unproven until tried on the phone; 4) a 5-step test; 5) the last stable build.
+
+---
+
 # Klarity — Spec v3 (2026-12-28)
 
 > Source of truth. Wins over `docs/SPEC-v2.md` (Coach Cam v2) and `docs/SPEC-old.md`

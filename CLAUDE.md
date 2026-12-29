@@ -3,15 +3,15 @@
 Personal iPhone camera. Promise: **point, shoot, and it already looks edited. Anyone can use
 it with no explanation.** Display name "Klarity"; code, folders and bundle ID keep the old
 CoachCam names so updates install over the old app.
-**`SPEC.md` (v3) is the source of truth.** `docs/SPEC-v2.md` and `docs/SPEC-old.md` are
+**`SPEC.md` (v4, overnight brief at the top) is the source of truth; it overrides this file
+and every earlier "stop and wait" rule. Decisions made alone go in `docs/DECISIONS.md`.** `docs/SPEC-v2.md` and `docs/SPEC-old.md` are
 superseded; where anything conflicts, SPEC.md wins.
 
-## Releases
-- **Release 1 — One smart camera** is the only release being built. No Auto/Guide switch:
-  one frame on the best shot, up to 2 dots for alternatives (swipe), tap to select and keep
-  it selected, instant shutter, hands-free toggle (remembered), working auto-capture.
-- Release 2 Auto-edit, Release 3 Theme, Release 4 Create: plan only, don't build.
-- Nothing is built until the owner picks a visual direction and approves the plan.
+## Releases (v4)
+- Build in order: Step 1 Find the shot → Step 2 Auto → Step 3 Darkroom + presets → Step 4 Pass
+  the phone (only if 1–3 are solid). Don't build Inspo/Recreate, themes, collages, voice, poses.
+- After each step: tests pass, build green, numbered .ipa, then continue (no waiting for the
+  owner). Never break the last good build.
 
 ## Non-negotiable rules
 - **Never lose a photo.** Capture first, ask permission/save after. If saving to Photos fails,
@@ -24,8 +24,8 @@ superseded; where anything conflicts, SPEC.md wins.
 - **No paid-account entitlements** (no App Groups, iCloud, push, HealthKit, etc.). Free Apple ID
   sideloading via iloader/SideStore must keep working.
 - **Bundle ID stays `com.gunveer.coachcam`.**
-- **No labels, no flip-flopping.** Detection results must be stable (smoothed over time,
-  hysteresis). Release 1 shows no object names at all. Unsure name → "Object". Never guess.
+- **No flip-flopping.** Detection results must be stable (smoothed over time, hysteresis).
+  Labels (2–4 words) only from the on-device model when available; never invent one otherwise.
 - **Design bar (SPEC §3):** one main action per screen; hide what isn't needed now; smart
   defaults over settings; a new user gets a great photo in 5 s with no instructions.
   Every tap responds instantly; motion, haptic and sound land together; springy and
@@ -89,8 +89,7 @@ subject lock, crops, autosave) goes in testable types with no UIKit/AVFoundation
 
 ## Workflow
 - Develop on the assigned `claude/…` branch; push there. Don't open PRs unless asked.
-- One release at a time. After each: green build, IPA link, 5–8 step phone test, list of
-  unfinished items, then **stop and wait** for results.
+- v4: work through the steps without stopping; leave the owner a morning note (SPEC v4).
 - Keep the hidden debug screen working (Settings → hold the Build row 2 s): launch time,
   shutter delay, dropped frames, camera features, shareable log, and an off switch for each
   new release until it's tested on the phone. Add the hidden **Feel Lab** next to it: try and
