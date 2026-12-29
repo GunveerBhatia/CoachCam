@@ -42,6 +42,42 @@ final class FindCamera: ObservableObject {
     @Published private(set) var readyCount = 0
     @Published private(set) var debugLines: [String] = []
 
+    /// Auto (one press takes a set) or Manual (you press for each photo; never shoots by itself).
+    var autoMode = true {
+        didSet {
+            guard autoMode != oldValue else { return }
+            if sweep != nil { finishSweep(reason: "switched to Manual") }
+            shotLog.add(autoMode ? "Mode: Auto" : "Mode: Manual")
+            showTip()
+        }
+    }
+    /// Auto set running: how many taken so far, and how many it plans.
+    @Published private(set) var setProgress = 0
+    @Published private(set) var setRunning = false
+    /// Auto takes a photo: the screen calls the camera exactly like the shutter does. The
+    /// argument is how good the shot was judged (to pick the best of the set).
+    var onAutoCapture: ((Double) -> Void)?
+    /// The Auto set ended (all taken, or stopped).
+    var onSetEnded: (() -> Void)?
+
+    enum ShutterAction { case photo, startedSet, stoppedSet }
+
+    private struct Sweep {
+        var number: Int
+        var plan: [ShotOption]
+        var index = 0
+        var taken = 0
+        var rects: [Int: CGRect] = [:]
+        var targetStart = 0.0
+        var pausedUntil = 0.0
+        var wordsUntil = 0.0
+        var trigger = AutoSweep.Trigger()
+    }
+    private var sweep: Sweep?
+    private var sweepCount = 0
+    /// Give up on one shot of the set after this long without lining up.
+    static let sweepShotTimeout = 8.0
+
     /// Coaching on (Options drawer): the model's tips and the guide's words. Off = short words only.
     var coaching = true
     /// Sounds on (Options drawer). The haptic always plays.
@@ -125,6 +161,7 @@ final class FindCamera: ObservableObject {
 
     func stop() {
         guard running else { return }
+        if sweep != nil { finishSweep(reason: "camera stopped") }
         if target != nil { endAim(reason: "camera stopped", zoomOut: false) }
         running = false
         camera?.frameHandler = nil
@@ -166,6 +203,7 @@ final class FindCamera: ObservableObject {
     /// Tap on the camera view. Returns true if it chose a shot.
     @discardableResult
     func tap(atUpright p: CGPoint, time: Double) -> Bool {
+        guard sweep == nil else { return false }   // Auto set running: the shutter stops it.
         // A dot or a frame on offer.
         if let hit = optionHit(p) {
             startAim(hit, how: hit.id == options.first?.id ? "tapped the frame" : "tapped a dot", time: time)
@@ -209,6 +247,7 @@ final class FindCamera: ObservableObject {
 
     /// Back to looking (the X).
     func cancelAim() {
+        if sweep != nil { finishSweep(reason: "you went back"); return }
         guard target != nil else { return }
         endAim(reason: "you went back", zoomOut: true)
     }
@@ -229,6 +268,98 @@ final class FindCamera: ObservableObject {
         } else {
             shotLog.add("SHOT · \(target == nil ? "whole view, nothing picked" : "again")")
         }
+    }
+
+    // MARK: - Auto
+
+    /// The shutter was pressed. Auto with shots on offer: starts (or stops) the set.
+    /// Otherwise: a photo, right now (the caller takes it).
+    func shutterPressed(time: Double) -> ShutterAction {
+        if sweep != nil {
+            finishSweep(reason: "you pressed stop")
+            return .stoppedSet
+        }
+        if autoMode, target == nil, running, !AutoSweep.plan(options).isEmpty {
+            startSweep(time: time)
+            return .startedSet
+        }
+        return .photo
+    }
+
+    private func startSweep(time: Double) {
+        let plan = AutoSweep.plan(options)
+        guard !plan.isEmpty else { return }
+        sweepCount += 1
+        var s = Sweep(number: sweepCount, plan: plan)
+        for o in plan { s.rects[o.id] = o.rect }
+        sweep = s
+        setRunning = true
+        setProgress = 0
+        shotLog.add("AUTO SET #\(sweepCount): \(plan.map { "\($0.kind.rawValue) \(lensText($0.lens))" }.joined(separator: ", "))")
+        places.hold(plan.map { (id: $0.id, rect: $0.rect, lens: $0.lens) })
+        aimAtSweepShot(time: time)
+    }
+
+    private func aimAtSweepShot(time: Double) {
+        guard var s = sweep, s.index < s.plan.count, let camera else { return }
+        var o = s.plan[s.index]
+        o.rect = s.rects[o.id] ?? o.rect
+        s.targetStart = time
+        s.wordsUntil = time + 1.2
+        s.trigger.reset()
+        sweep = s
+        target = o
+        guide = AimGuide(lens: o.lens)
+        aimStartTurn = (motion.snapshot.turnX, motion.snapshot.turnY)
+        let n = times.picked(at: time, how: "auto \(s.index + 1) of \(s.plan.count)")
+        stage = .aiming
+        LockFeedback.shared.prepare()
+        shotLog.add(String(format: "PICK #%d (auto %d of %d): %@ · %@ lens from %.1f× · %@", n, s.index + 1, s.plan.count,
+                           o.kind.rawValue, lensText(o.lens), camera.zoom, o.notes))
+        updateAim(rect: o.rect, zoom: camera.zoom, time: time)
+    }
+
+    /// One shot of the set is lined up and steady: take it, zoom out, go to the next.
+    private func sweepShoot(time: Double) {
+        guard var s = sweep, let t = target else { return }
+        s.taken += 1
+        setProgress = s.taken
+        times.shot(at: time)
+        shotLog.add(String(format: "AUTO SHOT %d of %d · %.1f s after its pick", s.index + 1, s.plan.count, time - s.targetStart))
+        onAutoCapture?(t.score)
+        nextSweepShot(&s, time: time)
+    }
+
+    private func nextSweepShot(_ s: inout Sweep, time: Double) {
+        if let c = times.current { shotLog.add(FindTimes.line(c)) }
+        s.index += 1
+        guard s.index < s.plan.count else {
+            sweep = s
+            finishSweep(reason: "set done")
+            return
+        }
+        // Zoom back out, then point to the next.
+        s.pausedUntil = time + 0.9
+        sweep = s
+        aim = nil
+        guide = nil
+        target = nil
+        goWide(smooth: true)
+        showTip()
+        let number = s.number
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            guard let self, self.sweep?.number == number else { return }
+            self.aimAtSweepShot(time: CACurrentMediaTime())
+        }
+    }
+
+    private func finishSweep(reason: String) {
+        guard let s = sweep else { return }
+        sweep = nil
+        setRunning = false
+        shotLog.add("AUTO SET #\(s.number) ended (\(reason)): \(s.taken) of \(s.plan.count) taken")
+        endAim(reason: reason, zoomOut: true)
+        onSetEnded?()
     }
 
     // MARK: - Aiming
@@ -308,14 +439,30 @@ final class FindCamera: ObservableObject {
         gyroGain = u.gyroGain
         lastHolds = u.holds
         lastScores = u.scores
+        if var s = sweep {
+            for (id, r) in u.rects { s.rects[id] = r }
+            sweep = s
+        }
         if let t = target, let r = u.rects[t.id] {
             // First move after picking.
             if let start = aimStartTurn, times.current?.firstMove == nil {
-                let s = motion.snapshot
-                if abs(s.turnX - start.x) + abs(s.turnY - start.y) > 0.02 { times.firstMove(at: u.time) }
+                let m = motion.snapshot
+                if abs(m.turnX - start.x) + abs(m.turnY - start.y) > 0.02 { times.firstMove(at: u.time) }
             }
             updateAim(rect: r, zoom: u.zoom, time: u.time)
-        } else if target == nil, !options.isEmpty {
+            // Auto set: shoots by itself once lined up and steady; skips a shot it can't line up.
+            if var s = sweep, u.time >= s.pausedUntil {
+                if s.trigger.update(ready: aim?.ready == true, rotationRate: motion.snapshot.rotationRate, time: u.time) {
+                    sweep = s
+                    sweepShoot(time: u.time)
+                } else if u.time - s.targetStart > Self.sweepShotTimeout {
+                    shotLog.add("  skipped: not lined up in \(Int(Self.sweepShotTimeout)) s")
+                    nextSweepShot(&s, time: u.time)
+                } else {
+                    sweep = s
+                }
+            }
+        } else if target == nil, sweep == nil, !options.isEmpty {
             board.move(u.rects)
             let moved = board.options
             if moved != options { options = moved }
@@ -341,7 +488,7 @@ final class FindCamera: ObservableObject {
             times.moving()
         }
 
-        if target == nil, let since = steadySince, observation.time - since >= Self.steadyFor,
+        if target == nil, sweep == nil, let since = steadySince, observation.time - since >= Self.steadyFor,
            observation.time - lastScoring >= 0.5 {
             lastScoring = observation.time
             score(time: observation.time, zoom: camera.zoom)
@@ -421,7 +568,7 @@ final class FindCamera: ObservableObject {
                            answer.choice.map { "\($0 + 1)" } ?? "-", answer.label ?? "-", answer.tip ?? "-"))
         guard options.map(\.id) == ids else { return }   // The frames changed meanwhile.
         // Its choice only counts before you pick and while you're still holding still.
-        if target == nil, let c = answer.choice, c > 0, c < ids.count, steadySince != nil, took < 2.5 {
+        if target == nil, sweep == nil, let c = answer.choice, c > 0, c < ids.count, steadySince != nil, took < 2.5 {
             board.promote(id: ids[c])
             options = board.options
         }
@@ -434,10 +581,15 @@ final class FindCamera: ObservableObject {
 
     private func showTip() {
         let text: String
-        if let aim {
+        let now = CACurrentMediaTime()
+        if let s = sweep, s.index < s.plan.count, now < s.wordsUntil || aim == nil {
+            text = AutoSweep.words(for: s.plan[s.index], index: s.index, count: s.plan.count)
+        } else if let aim {
             text = aim.cue.rawValue
         } else if !options.isEmpty {
-            text = coaching ? (modelTip ?? "Tap a dot, or shoot your own") : "Tap a dot, or shoot your own"
+            let n = AutoSweep.plan(options).count
+            let hint = autoMode ? (n == 1 ? "1 shot here. Press once." : "\(n) shots here. Press once.") : "Tap a dot, or shoot your own"
+            text = coaching ? (modelTip ?? hint) : hint
         } else if let since = noOptionsSince, CACurrentMediaTime() - since > 1.5 {
             text = "Tap what you want to shoot"
         } else {

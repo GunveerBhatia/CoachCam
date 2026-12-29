@@ -9,6 +9,8 @@ struct OptionsDrawer: View {
     @AppStorage(SettingsKey.coaching) private var coaching = true
     @AppStorage(SettingsKey.grid) private var grid = false
     @AppStorage(SettingsKey.sounds) private var sounds = true
+    @AppStorage(SettingsKey.saveBestOnly) private var saveBestOnly = false
+    @AppStorage(SettingsKey.showEdit) private var showEdit = true
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -18,6 +20,8 @@ struct OptionsDrawer: View {
             row("Coaching", detail: "Tells you where to move", isOn: $coaching)
             row("Grid", detail: nil, isOn: $grid)
             row("Sounds", detail: "The silent switch always wins", isOn: $sounds)
+            row("Show the edit", detail: "Darkroom draws each change as it makes it", isOn: $showEdit)
+            row("Save only the best", detail: "In Auto, keep the best of each set", isOn: $saveBestOnly)
             Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 6)
             Button {
                 UISelectionFeedbackGenerator().selectionChanged()
@@ -39,12 +43,14 @@ struct OptionsDrawer: View {
         .padding(.horizontal, 26)
         .foregroundStyle(Theme.ink)
         .tint(Theme.ink)
-        .presentationDetents([.height(430)])
+        .presentationDetents([.height(550)])
         .presentationBackground(Theme.sheet)
         .presentationCornerRadius(26)
         .sensoryFeedback(.selection, trigger: coaching)
         .sensoryFeedback(.selection, trigger: grid)
         .sensoryFeedback(.selection, trigger: sounds)
+        .sensoryFeedback(.selection, trigger: saveBestOnly)
+        .sensoryFeedback(.selection, trigger: showEdit)
     }
 
     private func row(_ title: String, detail: String?, isOn: Binding<Bool>) -> some View {

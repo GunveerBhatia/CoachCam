@@ -157,6 +157,27 @@ final class PhotoStore: ObservableObject {
 
     var waitingCount: Int { pending.count + unwritten.count }
 
+    /// Photos of an Auto set held back from Photos until the set ends (Save only the best).
+    /// Never persisted: after a restart every kept photo goes to Photos (never lose a photo).
+    private(set) var heldBack: Set<String> = []
+
+    func holdBack(_ id: String) { heldBack.insert(id) }
+
+    /// The set ended: `discard` are removed from the app (they never reached Photos), the rest
+    /// go to Photos.
+    func finishSet(discard: [String]) async {
+        for id in discard {
+            guard let photo = pending.first(where: { $0.id == id }) else { continue }
+            try? FileManager.default.removeItem(at: photo.url)
+            try? FileManager.default.removeItem(at: photo.frameURL)
+            pending.removeAll { $0.id == id }
+            timings.removeValue(forKey: id)
+            Log.info("Auto set: not saving \(id) (Save only the best)")
+        }
+        heldBack.removeAll()
+        await flush()
+    }
+
     func isPending(id: String) -> Bool { pending.contains { $0.id == id } }
 
     /// Re-reads the folder (picks up photos left from an earlier run).
@@ -282,7 +303,7 @@ final class PhotoStore: ObservableObject {
 
         isSaving = true
         var lastError: String?
-        for photo in pending {
+        for photo in pending where !heldBack.contains(photo.id) {
             do {
                 try await save(photo)
             } catch {

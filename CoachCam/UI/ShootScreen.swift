@@ -23,8 +23,15 @@ struct ShootScreen: View {
     @AppStorage(SettingsKey.coaching) private var coaching = true
     @AppStorage(SettingsKey.sounds) private var sounds = true
     @AppStorage(SettingsKey.grid) private var grid = false
+    @AppStorage(SettingsKey.autoMode) private var autoMode = true
+    @AppStorage(SettingsKey.saveBestOnly) private var saveBestOnly = false
+    /// The Auto set being taken (photos stay together; with Save only the best, only the
+    /// best goes to Photos).
+    @State private var autoSet: AutoSet?
 
     @State private var lastImage: UIImage?
+    /// The last photo's file data, for full-size edited copies.
+    @State private var lastData: Data?
     @State private var lastPhotoID: String?
     @State private var photoPop = 0
     @State private var showOptions = false
@@ -66,7 +73,7 @@ struct ShootScreen: View {
             SettingsView(camera: camera, store: store, find: find)
         }
         .fullScreenCover(isPresented: $showViewer) {
-            PhotoViewer(image: lastImage, status: lastPhotoStatus) { showViewer = false }
+            ResultsView(data: lastData, image: lastImage, store: store, status: lastPhotoStatus) { showViewer = false }
         }
         // Volume buttons and the Camera Control button take a photo on press.
         .onCameraCaptureEvent { event in
@@ -77,6 +84,7 @@ struct ShootScreen: View {
             camera.start()
             find.coaching = coaching
             find.sounds = sounds
+            find.autoMode = autoMode
             updateFind()
             UIApplication.shared.isIdleTimerDisabled = true
             Task { await store.flush() }   // Photos left over from earlier (e.g. permission was off).
@@ -97,6 +105,7 @@ struct ShootScreen: View {
         .onChange(of: smartOn) { _, _ in updateFind() }
         .onChange(of: coaching) { _, on in find.coaching = on }
         .onChange(of: sounds) { _, on in find.sounds = on }
+        .onChange(of: autoMode) { _, on in find.autoMode = on }
     }
 
     /// Starts or stops Find the shot, following the debug switch.
@@ -110,19 +119,58 @@ struct ShootScreen: View {
 
     // MARK: - Shooting
 
-    /// Your shutter press (button, volume or Camera Control). The whole view, right away.
+    /// Your shutter press (button, volume or Camera Control). Auto with shots on offer starts
+    /// (or stops) the set; otherwise the whole view, right away.
     private func shoot(tapTime: CFTimeInterval) {
+        if smartOn {
+            switch find.shutterPressed(time: tapTime) {
+            case .startedSet:
+                autoSet = AutoSet(saveBestOnly: saveBestOnly)
+                UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.7)
+                return
+            case .stoppedSet:
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                return
+            case .photo:
+                break
+            }
+        }
+        takePhoto(tapTime: tapTime)
+        if smartOn { find.recordShot(time: tapTime) }
+    }
+
+    /// Auto takes one photo of the set.
+    private func autoShot(score: Double) {
+        let tapTime = CACurrentMediaTime()
+        autoSet?.shot(tap: tapTime, score: score)
+        takePhoto(tapTime: tapTime)
+    }
+
+    /// The set ended: once every photo is in, keep them all or only the best.
+    private func finishSetIfComplete() {
+        guard let set = autoSet, set.complete else { return }
+        autoSet = nil
+        let discard = set.discard
+        ShotLog.shared.add("Auto set saved: \(set.ids.count - discard.count) of \(set.ids.count)\(set.saveBestOnly ? " (Save only the best)" : "")")
+        Task { await store.finishSet(discard: discard) }
+    }
+
+    private func takePhoto(tapTime: CFTimeInterval) {
         camera.capturePhoto(tapTime: tapTime)
         watchForPhoto(tapTime: tapTime)
         // Low light: the photo gathers light a little longer; say so (after the shot started).
         if camera.lowLight { toast = "Hold still…" }
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.8)
-        if smartOn { find.recordShot(time: tapTime) }
     }
 
     @State private var pendingTaps: Set<Double> = []
 
     private func connectCamera() {
+        find.onAutoCapture = { score in autoShot(score: score) }
+        find.onSetEnded = {
+            autoSet?.end()
+            finishSetIfComplete()
+        }
         camera.onPhoto = { photo in
             Task { @MainActor in
                 pendingTaps.remove(photo.timing.tap)
@@ -137,8 +185,13 @@ struct ShootScreen: View {
                 ShotLog.shared.add("  exposure at press: \(photo.timing.exposure.isEmpty ? "?" : photo.timing.exposure)")
                 if toast == "Hold still…" { toast = nil }
                 lastImage = await preview.value
+                lastData = data
                 lastPhotoID = kept?.id
                 photoPop += 1
+                if let id = kept?.id, autoSet?.arrived(tap: photo.timing.tap, id: id) == true {
+                    if autoSet?.saveBestOnly == true { store.holdBack(id) }
+                    finishSetIfComplete()
+                }
                 if store.access == .notAsked {
                     await store.askForAccessIfNeeded()   // First photo: the iOS prompt appears now.
                 } else {
@@ -159,6 +212,8 @@ struct ShootScreen: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             if pendingTaps.remove(tapTime) != nil {
                 ShotLog.shared.add("PHOTO MISSING: press 5 s ago, no photo arrived")
+                autoSet?.failed(tap: tapTime)
+                finishSetIfComplete()
             }
         }
     }
@@ -241,6 +296,8 @@ struct ShootScreen: View {
             Spacer(minLength: 6)
             if smartOn {
                 TipLine(find: find, coaching: coaching)
+                Spacer(minLength: 4)
+                ModeSwitch(auto: $autoMode)
             } else {
                 Color.clear.frame(height: 24)
             }
@@ -248,7 +305,7 @@ struct ShootScreen: View {
             HStack {
                 lastPhotoButton
                 Spacer()
-                ShutterButton { tapTime in shoot(tapTime: tapTime) }
+                SetShutter(find: find, smartOn: smartOn) { tapTime in shoot(tapTime: tapTime) }
                 Spacer()
                 Button { showOptions = true } label: {
                     Image(systemName: "slider.horizontal.3")
@@ -330,6 +387,52 @@ struct ShootScreen: View {
         .foregroundStyle(Theme.ink)
         .multilineTextAlignment(.center)
         .padding(32)
+    }
+}
+
+/// Auto / Manual, as two words with a sliding underline.
+struct ModeSwitch: View {
+    @Binding var auto: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 0) {
+            word("Auto", selected: auto) { auto = true }
+            word("Manual", selected: !auto) { auto = false }
+        }
+        .overlay(alignment: .bottomLeading) {
+            Capsule().fill(Theme.ink).frame(width: 20, height: 2)
+                .offset(x: auto ? 33 : 86 + 33, y: -5)
+                .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.6), value: auto)
+                .accessibilityHidden(true)
+        }
+        .sensoryFeedback(.selection, trigger: auto)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Shooting mode")
+    }
+
+    private func word(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.body.weight(.medium))
+                .foregroundStyle(selected ? Theme.ink : Theme.dim)
+                .frame(width: 86, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityHint(title == "Auto" ? "One press takes a set of different shots" : "You press for each photo")
+    }
+}
+
+/// The shutter, showing an Auto set's progress (arcs) and a stop square while it runs.
+struct SetShutter: View {
+    @ObservedObject var find: FindCamera
+    let smartOn: Bool
+    let action: (CFTimeInterval) -> Void
+
+    var body: some View {
+        ShutterButton(progress: smartOn && find.setRunning ? find.setProgress : 0,
+                      busy: smartOn && find.setRunning, action: action)
     }
 }
 
@@ -427,39 +530,4 @@ struct SaveBanner: View {
     private func photos(_ n: Int) -> String { n == 1 ? "1 photo is" : "\(n) photos are" }
 }
 
-/// Full-screen view of the last photo with its save status.
-struct PhotoViewer: View {
-    let image: UIImage?
-    let status: String
-    let close: () -> Void
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            Theme.background.ignoresSafeArea()
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel("Last photo")
-            }
-            HStack(alignment: .top) {
-                Text(status)
-                    .font(.footnote)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(.black.opacity(0.6), in: Capsule())
-                Spacer()
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.headline)
-                        .frame(width: 44, height: 44)
-                        .background(.black.opacity(0.6), in: Circle())
-                }
-                .foregroundStyle(.white)
-                .accessibilityLabel("Close")
-            }
-            .padding()
-        }
-    }
-}
 
