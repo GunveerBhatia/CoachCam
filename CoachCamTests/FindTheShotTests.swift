@@ -162,7 +162,9 @@ final class SceneMatcherTests: XCTestCase {
     func testHoldsAPlaceThroughPanAndZoom() throws {
         for name in ["statue-288x384", "pan-288x384"] {
             let still = try XCTUnwrap(Fixture.frames(name, width: 288, height: 384).first)
-            let goal = (x: CGFloat(0.6), y: CGFloat(0.45), size: CGFloat(0.25))   // In the still.
+            // In the still. A spot with detail both ways: at y 0.45 the daylight still is a
+            // horizon, which pictures can't place left–right (the gyro does that on the phone).
+            let goal = (x: CGFloat(0.6), y: CGFloat(0.55), size: CGFloat(0.25))
             func truth(cx: CGFloat, cy: CGFloat, zoom: CGFloat) -> CGRect {
                 let w = 1 / zoom
                 return CGRect(x: (goal.x - goal.size / 2 - (cx - w / 2)) / w, y: (goal.y - goal.size / 2 - (cy - w / 2)) / w,

@@ -100,3 +100,14 @@ The owner is asleep and asked not to be asked. Each entry: what, why, simplest o
 - **CI runner:** on 29 Dec, macos-latest (macos-26) runs were cancelled with no runner five
   times in a row. Per the owner's rule, the build moved to the macos-15 runner (Xcode 26,
   newest stable), with no app code change. Move it back once macos-26 is reliable again.
+- **Holding a place (build 49 test failures):** replayed the failing tests here with a Linux
+  Swift toolchain. (1) A place is now matched against its *first* look before the refreshed
+  one, so small errors stop adding up. (2) When many spots match equally well (a soft or flat
+  picture), the matcher takes the middle of them, nearest the prediction. Before, it took
+  whichever tie came last. (3) The pan-and-zoom test now uses a spot with detail in both
+  directions. The old spot sat on a horizon, which no picture can place left to right; on the
+  phone the gyro covers that.
+- **Looks too alike (ΔE < 3 on a portrait):** Clean/Tide/Ember/Dusk differed mostly in warmth,
+  and warmth is capped on skin. They now also differ in brightness: Ember +0.25 stops (warm
+  glow), Tide −0.25 (deep, cool), Dusk −0.45 (evening), Bloom +0.4 (airy). Brightness doesn't
+  move skin hue.

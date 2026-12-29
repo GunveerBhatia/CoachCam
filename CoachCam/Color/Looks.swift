@@ -64,6 +64,7 @@ enum LookRecipe {
             p.contrast = 1.08
             p.vibrance = 0.15
             p.highlights = min(p.highlights, 0.85)
+            p.exposure += 0.25   // A warm glow.
         case .velvet:
             p.contrast = 1.14
             p.saturation = 0.92
@@ -73,7 +74,7 @@ enum LookRecipe {
         case .dusk:
             p.warmth = -0.035
             p.tint = 0.02
-            p.exposure -= 0.12
+            p.exposure -= 0.45   // Evening.
             p.contrast = 1.08
             p.highlights = min(p.highlights, 0.8)
         case .linen:
@@ -91,8 +92,9 @@ enum LookRecipe {
             p.tint = -0.01
             p.vibrance = 0.22
             p.contrast = 1.06
+            p.exposure -= 0.25   // Deep and cool.
         case .bloom:
-            p.exposure += 0.18
+            p.exposure += 0.4
             p.contrast = 0.95
             p.highlights = min(p.highlights, 0.85)
             p.vibrance = 0.28

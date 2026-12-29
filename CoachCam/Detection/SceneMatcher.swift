@@ -100,18 +100,30 @@ enum SceneMatcher {
                 if c >= 0.4 { results.append((dx, dy, s, c)) }
             }
         }
-        guard var best = results.max(by: { $0.s < $1.s }) else { return nil }
+        guard let top = results.max(by: { $0.s < $1.s }) else { return nil }
+        // A flat peak (soft or low-detail picture): many spots score almost the same. Of
+        // those, take the one nearest where it was expected, so it doesn't wander.
+        let tie = 0.003
+        var best = results.filter { $0.s >= top.s - tie }
+            .min(by: { $0.dx * $0.dx + $0.dy * $0.dy < $1.dx * $1.dx + $1.dy * $1.dy }) ?? top
         // A clearly different spot (more than 1.5 cells away) almost as good = ambiguous.
         let apart = cell * 1.5
         let rival = results.filter { abs($0.dx - best.dx) > apart || abs($0.dy - best.dy) > apart }.map(\.s).max() ?? -1
-        // Fine: a third of a step around the best.
+        // Fine: a third of a step around it; the middle of the spots scoring (almost) the
+        // best, so a flat peak gives its centre.
         let fine = step / 3
+        var near: [(dx: CGFloat, dy: CGFloat, s: Double, c: Double)] = [best]
         for j in -2...2 {
             for i in -2...2 where i != 0 || j != 0 {
                 let dx = best.dx + CGFloat(i) * fine, dy = best.dy + CGFloat(j) * fine
                 let (s, c) = score(dx, dy)
-                if c >= 0.4, s > best.s { best = (dx, dy, s, c) }
+                if c >= 0.4 { near.append((dx, dy, s, c)) }
             }
+        }
+        if let peak = near.max(by: { $0.s < $1.s }) {
+            let flat = near.filter { $0.s >= peak.s - tie }
+            let n = CGFloat(flat.count)
+            best = (flat.map(\.dx).reduce(0, +) / n, flat.map(\.dy).reduce(0, +) / n, peak.s, peak.c)
         }
         return Match(target: predicted.offsetBy(dx: best.dx, dy: best.dy), score: best.s, coverage: best.c,
                      ambiguous: rival > best.s - 0.04 && best.s < 0.9)

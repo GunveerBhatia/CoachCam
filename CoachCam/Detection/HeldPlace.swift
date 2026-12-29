@@ -16,6 +16,9 @@ struct HeldPlace {
     /// The real lens this target is a view of (display zoom: 1, 2, 4, 8…).
     let lens: CGFloat
     private(set) var template: PlaceTemplate?
+    /// The first good look of the place. Tried first every frame, so the small error each
+    /// refresh of `template` makes can't add up (drift).
+    private(set) var anchor: PlaceTemplate?
     private(set) var hold: Hold = .gyroOnly
     private(set) var lastScore = 0.0
     private(set) var lastSeen: Double
@@ -30,6 +33,7 @@ struct HeldPlace {
         self.rect = rect
         self.lens = lens
         template = image.flatMap { PlaceTemplate.make(image: $0, target: rect) }
+        if template?.textured == true { anchor = template }
         if template?.textured == false { hold = .flat }
         lastSeen = time
         templateTime = time
@@ -70,7 +74,13 @@ struct HeldPlace {
         let moved = hypot(gyroShift.dx, gyroShift.dy)
         let radius = fixedRadius ?? min(0.25, 0.05 + moved * 0.5 + (lostFor > 0.3 ? min(0.15, lostFor * 0.1) : 0))
         let before = rect
-        guard let match = SceneMatcher.find(template, in: image, near: rect, radius: radius) else {
+        func good(_ m: SceneMatcher.Match?) -> Bool {
+            guard let m else { return false }
+            return m.score >= trusted && !m.ambiguous && m.coverage >= 0.5
+        }
+        let fromAnchor = anchor.flatMap { SceneMatcher.find($0, in: image, near: rect, radius: radius) }
+        let found = good(fromAnchor) ? fromAnchor : SceneMatcher.find(template, in: image, near: rect, radius: radius)
+        guard let match = found else {
             hold = .gyroOnly
             return
         }
@@ -103,6 +113,7 @@ struct HeldPlace {
         // A flat new look (blur, a hand over the lens) never replaces a good one.
         if !fresh.textured, template?.textured == true { return }
         template = fresh
+        if anchor == nil, fresh.textured { anchor = fresh }
         templateTime = time
         templateZoom = zoom
         if !fresh.textured { hold = .flat }
