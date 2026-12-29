@@ -147,6 +147,17 @@ final class ShotPlannerTests: XCTestCase {
         XCTAssertEqual(Array(p.shots.map(\.id).prefix(3)), first, "a new subject never reorders the options")
     }
 
+    /// The tracker gave the same person a new id (they moved fast): the option follows them.
+    func testAnOptionFollowsItsSubjectThroughANewTrackID() {
+        var p = ShotPlanner()
+        p.update([person], time: 0)
+        var moved = subject(42, .person, x: 0.17, y: 0.35, w: 0.15, h: 0.4)
+        moved.speed = 0.1
+        p.update([moved], time: 0.2)
+        XCTAssertEqual(p.shots.first?.main.id, 42)
+        XCTAssertEqual(p.shots.first?.main.speed, 0.1)
+    }
+
     func testOptionsChangeWhenOneHasBeenGoneTwoSeconds() {
         var p = ShotPlanner()
         p.update([person, sign], time: 0)

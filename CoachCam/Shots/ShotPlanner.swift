@@ -320,8 +320,23 @@ struct ShotPlanner {
 
     /// The same option with its subjects where they are now. nil = one of them is missing.
     private func rebuild(_ shot: Shot, among subjects: [StableSubject], zoomRoom: CGFloat) -> Shot? {
-        let members = shot.memberIDs.compactMap { id in subjects.first { $0.id == id } }
-        guard members.count == shot.memberIDs.count, !members.isEmpty else { return nil }
+        // A member whose track id changed (it moved fast, or was missed a moment) is carried
+        // over to the same kind of subject in almost the same place, so the option keeps
+        // following it instead of holding a stale copy.
+        var members: [StableSubject] = []
+        for old in shot.subjects {
+            if let same = subjects.first(where: { $0.id == old.id }) {
+                members.append(same)
+                continue
+            }
+            let taken = Set(shot.memberIDs + members.map(\.id))
+            guard let heir = subjects
+                .filter({ $0.kind == old.kind && !$0.isScene && !taken.contains($0.id) })
+                .max(by: { $0.box.iou(old.box) < $1.box.iou(old.box) }),
+                  heir.box.iou(old.box) > 0.3 else { return nil }
+            members.append(heir)
+        }
+        guard !members.isEmpty else { return nil }
         if members[0].isScene { return single(members[0], among: subjects, zoomRoom: zoomRoom) }
         return members.count == 1 ? single(members[0], among: subjects, zoomRoom: zoomRoom)
             : together(members, among: subjects, zoomRoom: zoomRoom)
