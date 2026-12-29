@@ -93,3 +93,6 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
 - Build A picker: Everyday user APPROVE (round 5). Photographer's remaining rows (hurried
   breakfast-br/tl, man-br) overruled per the brief (Everyday user wins disagreements); kept as
   known limits in the release note.
+- Build 63 green (204 tests, 0 failures, 1 skipped = Photos framed-save test, UNVERIFIED, needs
+  a real iPhone). Build A approvals (Everyday user, Designer, Tester; Photographer overruled on
+  3 hurried rows) count from this build. Published as build-63.
