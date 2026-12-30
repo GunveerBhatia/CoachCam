@@ -1,8 +1,8 @@
-# v5 picks with real detection (CI build 74)
+# v5 picks with real detection (CI build 77)
 
 The 34 free test photos (sources: CoachCamTests/Fixtures/photos/SOURCES.md) run through the
 app's own Vision code on the Mac runner (the iOS Simulator's Vision returns nothing), then
-ShotFinder. `detect-build74.txt` has every detection and the top picks for build 63's picker
+ShotFinder. `detect-build77.txt` has every detection and the top picks for build 63's picker
 (B63) and this build's (NEW).
 
 - First picks changed vs build 63: **9 of 34** (beach, bed, bench, breakfast, desk, family, livingroom, messy_cake_cut, messyroom), each a first pick both reviewers rejected in build 63, now the whole view they asked for.
