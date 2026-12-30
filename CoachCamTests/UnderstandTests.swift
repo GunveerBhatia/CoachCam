@@ -53,8 +53,9 @@ final class StubURLProtocol: URLProtocol {
             return
         }
         let url = request.url!
-        let deliver = { [weak self] in
-            guard let self else { return }
+        // Strong on purpose: after a cancel URLSession lets go of the protocol, and a weak
+        // reference would hide that the request was stopped before the reply.
+        let deliver = { [self] in
             guard !self.isStopped else {
                 Self.lock.lock(); Self._stoppedBeforeReply += 1; Self.lock.unlock()
                 return
