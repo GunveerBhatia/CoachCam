@@ -4,8 +4,8 @@ import Foundation
 /// Auto's set: one press, 4 photos of the subject you chose (or the best one): the full scene,
 /// the whole subject, a detail, and a new angle you make by moving ("Lower the phone",
 /// "Step left"). Each next shot is chosen from what the camera sees now. A shot that can't be
-/// lined up is swapped for an easier one, never dropped: the set always takes at least 3
-/// photos, even of one object. Pure; tested.
+/// lined up is swapped for an easier one; a step that would repeat a photo already taken is
+/// skipped, so a set may end at 3 (or 2 when nothing else differs). Pure; tested.
 enum SetPlanner {
     enum Step: String, CaseIterable {
         case scene, subject, detail, angle
@@ -26,7 +26,11 @@ enum SetPlanner {
     /// The frame for a step, from what the camera sees now (`candidates` from ShotFinder).
     /// `easier` counts how many times this step couldn't be lined up: each time it asks for
     /// something easier. nil = take the whole view as it is (always possible).
-    static func frame(for step: Step, subject: Int?, candidates: [ShotOption], easier: Int = 0) -> ShotOption? {
+    /// `avoid`: the frames already taken in this set (same view coordinates; the whole view is
+    /// the full rect). A frame too like one of them is never offered again.
+    static func frame(for step: Step, subject: Int?, candidates all: [ShotOption], easier: Int = 0,
+                      avoid: [CGRect] = []) -> ShotOption? {
+        let candidates = all.filter { c in avoid.allSatisfy { clearlyDifferent(c.rect, $0) } }
         func best(_ f: (ShotOption) -> Bool) -> ShotOption? { candidates.filter(f).max { $0.score < $1.score } }
         func mine(_ o: ShotOption) -> Bool { subject == nil || o.subjectID == subject }
         let widest = candidates.map(\.rect.width).max() ?? 1
@@ -43,13 +47,34 @@ enum SetPlanner {
             }
         case .detail:
             switch easier {
-            case 0: return best { $0.kind == .detail && mine($0) } ?? best { $0.kind == .subject && mine($0) && $0.lens >= 2 }
+            // A detail of the subject's middle, never a corner of it.
+            case 0: return best { $0.kind == .detail && mine($0) && !ShotFinder.isOffMiddle($0) }
+                ?? best { $0.kind == .subject && mine($0) && $0.lens >= 2 }
             case 1: return best { $0.kind == .subject && mine($0) }
             default: return nil
             }
         case .angle:
             return nil   // You move; it shoots the whole view.
         }
+    }
+
+    /// Two frames make different photos: they overlap less than half (IoU < 0.5), or one is
+    /// at least 1.4× wider than the other (a real change of lens).
+    static func clearlyDifferent(_ a: CGRect, _ b: CGRect) -> Bool {
+        let small = min(a.width, b.width), big = max(a.width, b.width)
+        return a.iou(b) < 0.5 || big >= small * 1.4
+    }
+
+    /// The whole view as it is (the full rect) would repeat a frame already taken.
+    static func wholeViewTaken(_ taken: [CGRect]) -> Bool {
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        return taken.contains { !clearlyDifferent(whole, $0) }
+    }
+
+    /// A frame taken at `zoom` (rect in that view) as seen from the wide view at `wideZoom`.
+    static func inWideView(_ r: CGRect, zoom: CGFloat, wideZoom: CGFloat) -> CGRect {
+        let k = wideZoom / max(zoom, 0.01)
+        return CGRect(x: 0.5 + (r.minX - 0.5) * k, y: 0.5 + (r.minY - 0.5) * k, width: r.width * k, height: r.height * k)
     }
 
     /// The move for the new angle: lower the phone for something low in the view or on a
@@ -60,12 +85,14 @@ enum SetPlanner {
         return b.midX > 0.5 ? "Step left" : "Step right"
     }
 
-    /// The new angle is ready once you've clearly moved the phone and then held it.
+    /// The new angle is ready once you've clearly moved the phone and then held it. Without a
+    /// real move it never shoots (that would repeat the first photo): after `giveUp` the step
+    /// is skipped instead.
     struct AngleTrigger {
         var moveTurn = 0.12
         var hold = 0.5
-        /// Shoots once held after this long, and regardless after twice this (never hangs).
-        var giveUp = 5.0
+        /// No real move and hold within this long: skip the step (never hangs).
+        var giveUp = 10.0
         private var start: (time: Double, x: Double, y: Double)?
         private var moved = false
         private var steadySince: Double?
@@ -78,9 +105,13 @@ enum SetPlanner {
             if abs(turnX - s.x) + abs(turnY - s.y) > moveTurn { moved = true }
             if rotationRate < 0.15 { if steadySince == nil { steadySince = time } } else { steadySince = nil }
             let held = steadySince.map { time - $0 >= hold } ?? false
-            // After giveUp, a moment of stillness is enough; after twice that, it shoots anyway
-            // (a phone that never stops moving still ends the set).
-            return held && (moved || time - s.time >= giveUp) || time - s.time >= giveUp * 2
+            return held && moved
+        }
+
+        /// Waited `giveUp` without a real move and hold: skip the angle.
+        func expired(time: Double) -> Bool {
+            guard let s = start else { return false }
+            return time - s.time >= giveUp
         }
 
         mutating func reset() { start = nil; moved = false; steadySince = nil }

@@ -167,14 +167,17 @@ final class SetPlannerTests: XCTestCase {
         XCTAssertFalse(trig.update(time: 1.0, turnX: 0.3, turnY: 0, rotationRate: 0.6))
         XCTAssertFalse(trig.update(time: 1.2, turnX: 0.3, turnY: 0, rotationRate: 0.05))
         XCTAssertTrue(trig.update(time: 1.8, turnX: 0.3, turnY: 0, rotationRate: 0.05), "moved, then held")
+        // Spec v5: no real move, no photo (it would repeat the first one); the step is skipped.
         var lazy = SetPlanner.AngleTrigger()
         var fired = false
-        for k in 0...60 { if lazy.update(time: Double(k) * 0.1, turnX: 0, turnY: 0, rotationRate: 0.05) { fired = true } }
-        XCTAssertTrue(fired, "never hangs")
+        for k in 0...120 { if lazy.update(time: Double(k) * 0.1, turnX: 0, turnY: 0, rotationRate: 0.05) { fired = true } }
+        XCTAssertFalse(fired, "never shoots the same view again")
+        XCTAssertTrue(lazy.expired(time: 12), "never hangs: the angle is skipped")
         var shaky = SetPlanner.AngleTrigger()
         var firedShaky = false
         for k in 0...120 { if shaky.update(time: Double(k) * 0.1, turnX: 0, turnY: 0, rotationRate: 0.8) { firedShaky = true } }
-        XCTAssertTrue(firedShaky, "a phone that never stops moving still ends the set")
+        XCTAssertFalse(firedShaky)
+        XCTAssertTrue(shaky.expired(time: 12), "a phone that never stops moving still ends the set")
     }
 }
 

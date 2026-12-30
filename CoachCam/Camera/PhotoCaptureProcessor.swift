@@ -8,6 +8,7 @@ final class PhotoCaptureProcessor: NSObject, AVCapturePhotoCaptureDelegate {
     private var timing: ShotTiming
     private let hostTime: (CMTime) -> CFTimeInterval?
     private let willCapture: () -> Void
+    private let didCapture: () -> Void
     private let completion: (Result<(Data, ShotTiming), Error>) -> Void
     private var photoData: Data?
     private var captureError: Error?
@@ -15,10 +16,12 @@ final class PhotoCaptureProcessor: NSObject, AVCapturePhotoCaptureDelegate {
     init(timing: ShotTiming,
          hostTime: @escaping (CMTime) -> CFTimeInterval?,
          willCapture: @escaping () -> Void,
+         didCapture: @escaping () -> Void = {},
          completion: @escaping (Result<(Data, ShotTiming), Error>) -> Void) {
         self.timing = timing
         self.hostTime = hostTime
         self.willCapture = willCapture
+        self.didCapture = didCapture
         self.completion = completion
     }
 
@@ -26,6 +29,11 @@ final class PhotoCaptureProcessor: NSObject, AVCapturePhotoCaptureDelegate {
     func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
         timing.shutterFired = CACurrentMediaTime()
         willCapture()
+    }
+
+    /// The exposure is done: the phone can move now (processing and saving come after).
+    func photoOutput(_ output: AVCapturePhotoOutput, didCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
+        didCapture()
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {

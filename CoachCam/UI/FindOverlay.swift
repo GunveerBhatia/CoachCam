@@ -36,8 +36,11 @@ struct FindOverlay: View {
             let map = ViewMapping(size: geo.size, mirrored: mirrored)
             ZStack {
                 if let aim = find.aim {
+                    // Its target is held on its place in the scene (gyro + image matching).
                     aimMarks(aim, map: map, size: geo.size)
-                } else {
+                } else if !find.setRunning {
+                    // While an Auto set runs, the dots found before it are stale and can't be
+                    // tapped: only the current target (tracked) is drawn.
                     optionMarks(map: map)
                 }
             }
@@ -130,6 +133,7 @@ struct FindOverlay: View {
         if let aim = find.aim {
             return aim.ready ? "Ready. Take the photo." : aim.cue.rawValue
         }
+        if find.setRunning { return find.tip }
         guard let best = find.options.first else { return "Camera" }
         let others = find.options.count - 1
         return "\(find.label ?? "A shot") is framed." + (others > 0 ? " \(others) more shots shown as dots." : "")

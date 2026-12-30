@@ -53,6 +53,9 @@ final class CameraService: NSObject, ObservableObject {
 
     /// Called on the main thread with every finished photo.
     var onPhoto: ((CapturedPhoto) -> Void)?
+    /// Called on the main thread when a photo's exposure is done (the phone may move now):
+    /// the photo's number, its tap time and when the exposure ended (`CACurrentMediaTime()`).
+    var onExposureDone: ((_ number: Int, _ tap: CFTimeInterval, _ time: CFTimeInterval) -> Void)?
     /// Called on the main thread when a capture fails (the message is shown to you).
     var onCaptureError: ((String) -> Void)?
     /// M2: called on the video queue for every camera frame (analysis and frame memory).
@@ -758,10 +761,15 @@ final class CameraService: NSObject, ObservableObject {
             }
 
             let id = settings.uniqueID
+            let number = self.shotCounter
             let processor = PhotoCaptureProcessor(
                 timing: timing,
                 hostTime: { [weak self] time in self?.hostSeconds(time) },
                 willCapture: { [weak self] in self?.flashShutter() },
+                didCapture: { [weak self] in
+                    let done = CACurrentMediaTime()
+                    DispatchQueue.main.async { self?.onExposureDone?(number, tapTime, done) }
+                },
                 completion: { [weak self] result in
                     self?.finishCapture(result, fileExtension: useHEVC ? "heic" : "jpg")
                     self?.sessionQueue.async { self?.inFlightCaptures[id] = nil }

@@ -260,8 +260,9 @@ enum ShotFinder {
                 texture = d
                 if d < 6 { penalty += 0.2; notes.append("no texture") }
                 else { score0 += min(0.12, max(0, (d - 10) / 25 * 0.12)); notes.append(String(format: "texture %.0f", d)) }
-                // Only a close-up of its heart (the cake, not the topper beside it) can come first.
-                if !frame.insetBy(dx: -0.001, dy: -0.001).contains(CGPoint(x: main.box.midX, y: main.box.midY)) {
+                // Only a close-up of its heart (the cake, not the topper beside it) can come first:
+                // the subject's centre sits in the frame's central half (never a corner close-up).
+                if !onItsMiddle(frame, subject: main.box) {
                     notes.append("off its middle")
                 }
                 // (And the nearer its centre, the better.)
@@ -400,6 +401,14 @@ enum ShotFinder {
         let mean = image.mean(s.box) ?? 255
         return top > 236 || top > 215 && top - mean > 50   // a hot centre: the bulb in a lamp
     }
+
+    /// A close-up is "on its middle" when the subject's centre lies in the frame's central half
+    /// (25% in from each side). Anything else is a corner of it: never first, never offered.
+    static func onItsMiddle(_ frame: CGRect, subject box: CGRect) -> Bool {
+        frame.insetBy(dx: frame.width * 0.25, dy: frame.height * 0.25).contains(CGPoint(x: box.midX, y: box.midY))
+    }
+
+    static func isOffMiddle(_ o: ShotOption) -> Bool { o.notes.contains("off its middle") }
 
     static func isMainOfView(_ s: StableSubject, _ subjects: [StableSubject]) -> Bool {
         subjects.max { importance($0) < importance($1) }?.id == s.id
@@ -644,11 +653,22 @@ enum ShotFinder {
         var notLight = all.filter { $0.kind != .light }
         let withThem = notLight.filter { $0.subjectID.map(closePeople.contains) ?? false }
         if !withThem.isEmpty { notLight = withThem }
-        let clean = notLight.filter { !$0.notes.contains("cuts ") && !$0.notes.contains("off its middle") }
-        let pool = !clean.isEmpty ? clean : (!notLight.isEmpty ? notLight : all)
+        let clean = notLight.filter { !$0.notes.contains("cuts ") && !isOffMiddle($0) }
+        var pool = !clean.isEmpty ? clean : (!notLight.isEmpty ? notLight : all)
+        // A detail is never first while a frame with the whole main subject in it is good enough
+        // (unless that subject already fills most of the view: then a close-up is the photo).
+        if let i = input, let mainID = viewMain, let mainBox = i.subjects.first(where: { $0.id == mainID })?.box,
+           mainBox.area <= 0.8,
+           all.contains(where: { ($0.kind == .subject || $0.kind == .wide) && $0.subjectID == mainID && $0.score >= 0.45
+               && !$0.notes.contains("cut")
+               && fit(mainBox, in: $0.rect) == .whole }) {
+            let noDetail = pool.filter { $0.kind != .detail }
+            if !noDetail.isEmpty { pool = noDetail }
+        }
         guard let top = pool.max(by: { firstScore($0) < firstScore($1) }), top.score >= 0.3 else { return [] }
         var picked = [top]
-        var rest = all.filter { $0 != top }
+        // A close-up off its subject's middle (a corner of it) is never on offer.
+        var rest = all.filter { $0 != top && !isOffMiddle($0) }
         // A strong close-up is always on offer as another option.
         if let close = rest.filter({ $0.kind == .detail && $0.score >= max(0.45, top.score * 0.6) && !same($0, top) })
             .max(by: { $0.score < $1.score }) {

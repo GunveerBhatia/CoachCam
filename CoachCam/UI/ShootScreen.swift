@@ -172,7 +172,7 @@ struct ShootScreen: View {
         guard let set = autoSet, set.complete else { return }
         autoSet = nil
         let discard = set.discard
-        ShotLog.shared.add("Auto set saved: \(set.ids.count - discard.count) of \(set.ids.count)\(set.saveBestOnly ? " (Save only the best)" : "")")
+        ShotLog.add(.capture, "Auto set saved: \(set.ids.count - discard.count) of \(set.ids.count)\(set.saveBestOnly ? " (Save only the best)" : "")")
         Task { await store.finishSet(discard: discard) }
     }
 
@@ -186,6 +186,8 @@ struct ShootScreen: View {
     }
 
     @State private var pendingTaps: Set<Double> = []
+    /// When each photo's exposure ended, by its tap time (for the timing line).
+    @State private var exposureDone: [Double: Double] = [:]
 
     private func connectCamera() {
         find.onAutoCapture = { score in autoShot(score: score) }
@@ -198,6 +200,14 @@ struct ShootScreen: View {
                 if !find.setRunning { withAnimation(.easeOut(duration: 0.3)) { setThumbs = [] } }
             }
         }
+        camera.onExposureDone = { number, tap, done in
+            exposureDone = exposureDone.filter { done - $0.value < 10 }
+            exposureDone[tap] = done
+            ShotLog.add(.capture, String(format: "PHOTO #%d exposure done %.0f ms after the tap: you can move", number,
+                                         (done - tap) * 1000))
+            // The exposure is over: no need to hold still while it's processed and saved.
+            if toast == "Hold still…" { toast = nil }
+        }
         camera.onPhoto = { photo in
             Task { @MainActor in
                 pendingTaps.remove(photo.timing.tap)
@@ -206,6 +216,7 @@ struct ShootScreen: View {
                     ImageUtil.thumbnail(from: data, maxPixelSize: 2400)
                 }
                 let kept = await store.keep(data, fileExtension: photo.fileExtension, timing: photo.timing, frame: nil)
+                let savedAt = CACurrentMediaTime()   // Written and verified in the app.
                 // Part of an Auto set: hold it back right away (before any other wait), so a save
                 // already running can't send it to Photos early.
                 var inSet = false
@@ -224,11 +235,13 @@ struct ShootScreen: View {
                 } else if kept == nil {
                     autoSet?.failed(tap: photo.timing.tap)   // Held in memory; it goes to Photos on its own.
                 }
-                ShotLog.shared.add(String(format: "PHOTO #%d arrived %.2f s after the tap · %@", photo.timing.number,
+                ShotLog.add(.capture, String(format: "PHOTO #%d arrived %.2f s after the tap · %@", photo.timing.number,
                                           CACurrentMediaTime() - photo.timing.tap,
                                           kept.map { "kept safely (\($0.url.lastPathComponent))" } ?? "NOT written to storage — held in memory, Retry banner shown"))
-                ShotLog.shared.add("  exposure at press: \(photo.timing.exposure.isEmpty ? "?" : photo.timing.exposure)")
-                if toast == "Hold still…" { toast = nil }
+                ShotLog.add(.capture, "  exposure at press: \(photo.timing.exposure.isEmpty ? "?" : photo.timing.exposure)")
+                ShotLog.add(.capture, Self.timingLine(photo.timing, exposureDone: exposureDone.removeValue(forKey: photo.timing.tap),
+                                                      savedAt: savedAt))
+                if toast == "Hold still…" { toast = nil }   // (Normally cleared when the exposure ended.)
                 lastImage = await preview.value
                 if isSetShot, let img = lastImage { setThumbs.append(img) }
                 lastData = data
@@ -243,7 +256,7 @@ struct ShootScreen: View {
             }
         }
         camera.onCaptureError = { message in
-            ShotLog.shared.add("PHOTO FAILED: \(message)")
+            ShotLog.add(.capture, "PHOTO FAILED: \(message)")
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             showToast(message)
         }
@@ -254,11 +267,23 @@ struct ShootScreen: View {
         pendingTaps.insert(tapTime)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             if pendingTaps.remove(tapTime) != nil {
-                ShotLog.shared.add("PHOTO MISSING: press 5 s ago, no photo arrived")
+                ShotLog.add(.capture, "PHOTO MISSING: press 5 s ago, no photo arrived")
                 autoSet?.failed(tap: tapTime)
                 finishSetIfComplete()
             }
         }
+    }
+
+    /// One photo's steps: tap → capture call (camera queue), capture → exposure done,
+    /// exposure done → file saved and verified in the app.
+    nonisolated static func timingLine(_ t: ShotTiming, exposureDone: Double?, savedAt: Double) -> String {
+        func ms(_ a: Double?, _ b: Double?) -> String {
+            guard let a, let b else { return "?" }
+            return String(format: "%.0f ms", max(0, b - a) * 1000)
+        }
+        let call = t.queued ?? t.tap
+        return "  timing: tap→capture call \(ms(t.tap, t.queued)) · capture→exposure done \(ms(call, exposureDone))"
+            + " · exposure→file saved \(ms(exposureDone, savedAt))"
     }
 
     private func showToast(_ message: String) {

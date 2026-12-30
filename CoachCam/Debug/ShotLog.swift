@@ -18,6 +18,19 @@ final class ShotLog: ObservableObject {
         return f
     }()
 
+    /// Where in the flow a line comes from: SEE (camera + Vision) → UNDERSTAND (model / rules)
+    /// → CHOOSE (frames placed) → GUIDE (dots, aim, zoom) → CAPTURE (shutter, photo).
+    enum Stage: String {
+        case see = "SEE", understand = "UNDERSTAND", choose = "CHOOSE", guide = "GUIDE", capture = "CAPTURE"
+    }
+
+    /// A line tagged with its stage, e.g. "[CHOOSE] FIND #3: …".
+    static func add(_ stage: Stage, _ message: String) {
+        shared.add(tagged(stage, message))
+    }
+
+    static func tagged(_ stage: Stage, _ message: String) -> String { "[\(stage.rawValue)] \(message)" }
+
     func add(_ message: String) {
         let line = "\(Self.timeFormatter.string(from: Date())) \(message)"
         lines.append(line)
@@ -34,7 +47,7 @@ final class ShotLog: ObservableObject {
     var text: String {
         let header = """
         Klarity log — build \(AppVersion.build), \(Date().formatted(date: .abbreviated, time: .shortened))
-        Each line: time, then what happened. FRAMES = shots found after holding still (goal: within 1 s). \
+        Each line: time, [stage] (SEE, UNDERSTAND, CHOOSE, GUIDE, CAPTURE), then what happened. FRAMES = shots found after holding still (goal: within 1 s). \
         PICK = you chose one. READY = lined up (goal: within 3 s of picking). TRY = every step's time after picking. \
         Every photo gets a PHOTO line saying if it arrived and was kept.
 

@@ -38,10 +38,11 @@ enum AutoSweep {
         return "Now \(what)"
     }
 
-    /// Shoots by itself (Auto only) once lined up and steady for a moment.
+    /// Shoots by itself (Auto only) once lined up and steady for a moment (0.15 s: the gyro
+    /// limit already proves it's still; a longer wait only felt like "hold still" for ages).
     struct Trigger {
         var steadyRate = 0.15
-        var hold = 0.3
+        var hold = 0.15
         private var since: Double?
 
         init() {}
