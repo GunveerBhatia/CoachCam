@@ -59,8 +59,8 @@ final class RealDetectionTests: XCTestCase {
                                          faces: still.observation.faces.map(\.box))
             print("DETECT \(name) " + Self.json(still, subjects: subjects, size: CGSize(width: image.width, height: image.height)))
 
-            // As FindCamera.find: score every frame, then choose.
-            let picks = ShotFinder.choose(ShotFinder.candidates(input), input: input)
+            // As FindCamera.find: score every frame (with the way-out pass), then choose.
+            let picks = ShotFinder.options(input)
             guard let first = picks.first else {
                 print("FIRSTPICK \(name) none")
                 continue

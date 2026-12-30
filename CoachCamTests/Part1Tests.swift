@@ -184,7 +184,7 @@ final class Part1MiddleTests: XCTestCase {
         for d in details {
             XCTAssertEqual(ShotFinder.isOffMiddle(d), !ShotFinder.onItsMiddle(d.rect, subject: box), "\(d.rect)")
         }
-        XCTAssertFalse(ShotFinder.choose(ShotFinder.candidates(input), input: input).contains { ShotFinder.isOffMiddle($0) })
+        XCTAssertFalse(ShotFinder.options(input).contains { ShotFinder.isOffMiddle($0) })
     }
 
     /// A detail is never first while an uncut frame with the whole main subject scores ≥ 0.45, unless
