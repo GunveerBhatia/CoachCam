@@ -169,9 +169,8 @@ jobs:
           D=CoachCam/Detection; A=CoachCam/Analysis
           COMMON="tools/detect/main.swift tools/detect/FrameInfoShim.swift $D/FrameAnalyzer.swift $D/Candidate.swift $D/SubjectStabilizer.swift $D/LumaImage.swift $D/ImageMetrics.swift $A/FrameGeometry.swift $A/FrameDownscaler.swift CoachCam/Debug/Log.swift"
           xcrun swiftc -O -o detect-new $COMMON CoachCam/Shots/ShotFinder.swift 2>&1 | grep -E "error" | head -30
-          git fetch -q --depth=1 origin eef8072ea3d6 2>/dev/null || git fetch -q origin
-          git show eef8072:CoachCam/Shots/ShotFinder.swift > /tmp/ShotFinder63.swift
-          xcrun swiftc -O -o detect-63 $COMMON /tmp/ShotFinder63.swift 2>&1 | grep -E "error" | head -30
+          # Build 63's picker, kept in tools/detect/build63 for this comparison only.
+          xcrun swiftc -O -o detect-63 $COMMON tools/detect/build63/ShotFinder.swift 2>&1 | grep -E "error" | head -30
           ./detect-new CoachCamTests/Fixtures/photos/color NEW | tee detect.txt
           ./detect-63 CoachCamTests/Fixtures/photos/color B63 | grep " PICK" | tee -a detect.txt
       - name: Upload detection results
