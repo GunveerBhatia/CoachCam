@@ -112,3 +112,11 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
   messy_office for the worse. Local replay on the build-71 detections: 6 first picks change
   (beach, bed, breakfast, desk, livingroom, messyroom), all from "no" to the reviewers' choice.
   Still "no" in both builds: bench, family, man, messy_cake_cut (CI to confirm).
+- Real-detection round 2 (build 73): Photographer 32/34 APPROVE (open: family, man); Everyday user
+  33/34 APPROVE first picks (open: market; junk #2/#3 options). Round 3 (lead): the photographer's
+  narrow rule 3 (a group crop that cuts someone short loses to a higher-scoring whole view) fixes
+  family and nothing else; other options drop bright patches, specks blown up past 2×, close-ups
+  that cut their subject, frames that drop a face, and a second close-up of the same thing.
+  Not done: a waist-up option for "man" (needs a new frame type); market (both builds the same,
+  photographer yes, everyday user no). Hand-drawn photo tests: first picks unchanged; hurried
+  views: whole view first 20 of 136 (limit 20).

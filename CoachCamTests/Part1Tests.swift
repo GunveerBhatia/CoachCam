@@ -231,3 +231,53 @@ final class Part1WordsTests: XCTestCase {
         XCTAssertTrue(ShootScreen.timingLine(t, exposureDone: nil, savedAt: 10.5).contains("exposure done ?"))
     }
 }
+
+/// Real-detection review (build 71/73): picks that both reviewers rejected.
+final class RealDetectionRuleTests: XCTestCase {
+    private func o(_ kind: ShotOption.Kind, _ rect: CGRect, lens: CGFloat, subject: Int?, score: Double,
+                   notes: String = "") -> ShotOption {
+        ShotOption(kind: kind, rect: rect, lens: lens, score: score, subjectID: subject, notes: notes, texture: 0)
+    }
+    private let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+    private func object(_ id: Int, _ box: CGRect, confidence: Double) -> StableSubject {
+        StableSubject(id: id, kind: .object, box: box, confidence: confidence, eyesOpen: nil, speed: 0)
+    }
+
+    /// A bright patch (a wall, the sky) is never on offer when there's a real photo.
+    func testNoLightOption() {
+        let wide = o(.wide, whole, lens: 0.5, subject: nil, score: 0.7)
+        let light = o(.light, CGRect(x: 0, y: 0, width: 0.25, height: 0.25), lens: 2, subject: nil, score: 0.9)
+        let picks = ShotFinder.choose([light, wide])
+        XCTAssertEqual(picks.first?.kind, .wide)
+        XCTAssertFalse(picks.contains { $0.kind == .light })
+    }
+
+    /// A weak "stands out" box (low confidence) never anchors the first pick: the whole view comes first.
+    func testWeakBoxNeverFirst() {
+        let box = CGRect(x: 0.5, y: 0.05, width: 0.4, height: 0.4)
+        let input = ShotFinder.Input(subjects: [object(1, box, confidence: 0.39)], zoom: 0.5, lenses: [0.5, 1, 2])
+        let crop = o(.subject, CGRect(x: 0.45, y: 0, width: 0.5, height: 0.5), lens: 1, subject: 1, score: 0.85)
+        let wide = o(.wide, whole, lens: 0.5, subject: 1, score: 0.6)
+        XCTAssertEqual(ShotFinder.choose([crop, wide], input: input).first?.kind, .wide)
+    }
+
+    /// The whole view is always one of the options.
+    func testWholeViewAlwaysOffered() {
+        let box = CGRect(x: 0.3, y: 0.3, width: 0.3, height: 0.3)
+        let input = ShotFinder.Input(subjects: [object(1, box, confidence: 0.9)], zoom: 0.5, lenses: [0.5, 1, 2])
+        let a = o(.subject, CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5), lens: 1, subject: 1, score: 0.9)
+        let b = o(.subject, CGRect(x: 0.25, y: 0.3, width: 0.5, height: 0.5), lens: 1, subject: 1, score: 0.88)
+        let wide = o(.wide, whole, lens: 0.5, subject: 1, score: 0.4)
+        XCTAssertTrue(ShotFinder.choose([a, b, wide], max: 1, input: input).contains { ShotFinder.isWholeView($0) })
+    }
+
+    /// A group crop that cuts someone short loses to a whole view that scores higher.
+    func testGroupCutLosesToHigherWholeView() {
+        let p1 = StableSubject(id: 1, kind: .person, box: CGRect(x: 0.1, y: 0.45, width: 0.25, height: 0.48), confidence: 0.7, eyesOpen: nil, speed: 0)
+        let p2 = StableSubject(id: 2, kind: .person, box: CGRect(x: 0.5, y: 0.42, width: 0.3, height: 0.52), confidence: 0.6, eyesOpen: nil, speed: 0)
+        let input = ShotFinder.Input(subjects: [p1, p2], zoom: 0.5, lenses: [0.5, 1, 1.4])
+        let crop = o(.subject, CGRect(x: 0.05, y: 0.39, width: 0.36, height: 0.36), lens: 1.4, subject: 1, score: 0.84, notes: "cut 0.63, fill 0.58")
+        let wide = o(.wide, whole, lens: 0.5, subject: 1, score: 0.91, notes: "fill 0.16")
+        XCTAssertEqual(ShotFinder.choose([crop, wide], input: input).first?.kind, .wide)
+    }
+}

@@ -687,12 +687,22 @@ enum ShotFinder {
             let noDetail = pool.filter { $0.kind != .detail }
             if !noDetail.isEmpty { pool = noDetail }
         }
-        guard let top = pool.max(by: { firstScore($0) < firstScore($1) }), top.score >= 0.3 else { return [] }
+        guard var top = pool.max(by: { firstScore($0) < firstScore($1) }), top.score >= 0.3 else { return [] }
+        // A crop that cuts a person short loses to a whole view that scores higher (real detection:
+        // four at a picnic table cut down to two).
+        let group = (input?.subjects.filter { $0.kind == .person && $0.confidence >= 0.5 && $0.box.height >= 0.2 }.count ?? 0) >= 2
+        if group, !isWholeView(top), top.notes.range(of: #"(^|, )cut 0\.[0-9]"#, options: .regularExpression) != nil,
+           let whole = pool.filter(isWholeView).max(by: { $0.score < $1.score }), whole.score > top.score {
+            top = whole
+        }
         var picked = [top]
         // A close-up off its subject's middle (a corner of it) is never on offer; nor a frame about
         // a weak box; a bright patch only when there's nothing else.
         var rest = all.filter { $0 != top && !isOffMiddle($0) && !(weakSubject($0) && $0.lens > 0.71) }
-        if rest.contains(where: { $0.kind != .light && $0.score >= 0.3 }) { rest.removeAll { $0.kind == .light } }
+        // Real-detection review: other options must be photos too. No bright patch (a wall, the
+        // sky), no blown-up speck, no close-up that cuts its subject, no frame that drops a face.
+        rest.removeAll { $0.kind == .light || ($0.notes.contains("small and soft") && $0.lens > 2.01) || $0.notes.contains("leaves out a face")
+            || ($0.kind == .detail && $0.notes.contains("cuts ")) }
         // A strong close-up is always on offer as another option.
         if let close = rest.filter({ $0.kind == .detail && $0.score >= max(0.45, top.score * 0.6) && !same($0, top) })
             .max(by: { $0.score < $1.score }) {
@@ -702,7 +712,8 @@ enum ShotFinder {
         while picked.count < count {
             let kinds = Set(picked.map(\.kind))
             let ranked = rest
-                .filter { o in !picked.contains { same($0, o) } && o.score >= 0.3 && o.score >= top.score * 0.55 }
+                .filter { o in !picked.contains { same($0, o) || ($0.kind == .detail && o.kind == .detail && $0.subjectID != nil && $0.subjectID == o.subjectID) }
+                    && o.score >= 0.3 && o.score >= top.score * 0.55 }
                 .map { o in (o, o.score + (kinds.contains(o.kind) ? 0 : 0.08)) }
                 .max { $0.1 < $1.1 }
             guard let next = ranked?.0 else { break }
