@@ -36,7 +36,7 @@ enum Tool {
                                          image: still.image, zoom: 0.5, lenses: lenses,
                                          faces: still.observation.faces.map(\.box))
             print("\(tag) DETECT \(name) " + json(still, subjects: subjects, size: CGSize(width: image.width, height: image.height)))
-            let picks = ShotFinder.choose(ShotFinder.candidates(input), input: input)
+            let picks = ShotFinder.options(input)   // The live picker's path (find() in FindCamera).
             for (i, p) in picks.enumerated() {
                 print("\(tag) PICK\(i + 1) \(name) \(p.kind.rawValue) \(ShotFinder.lensLabel(p.lens)) \(rect(p.rect))"
                       + " subject=\(p.subjectKind.map(kindName) ?? "none") score=\(num(p.score)) notes=\(p.notes)")

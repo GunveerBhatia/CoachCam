@@ -125,3 +125,6 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
   later, leaving no pick). Fixed: the way-out whole view only in the picker's own pass
   (`candidates(wayOut:)`); the close-up rule checks the frames that can really be first; the
   always-offered whole view skips max 1 and near-duplicates. Tests added for each.
+- Tester round 2: REJECT — the live picker (FindCamera.find) didn't use the way-out pass that
+  options() and the replay tests use. Fixed: find() and the Mac detection tool now take the same
+  path as options().
