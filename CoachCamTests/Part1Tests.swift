@@ -267,8 +267,34 @@ final class RealDetectionRuleTests: XCTestCase {
         let input = ShotFinder.Input(subjects: [object(1, box, confidence: 0.9)], zoom: 0.5, lenses: [0.5, 1, 2])
         let a = o(.subject, CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5), lens: 1, subject: 1, score: 0.9)
         let b = o(.subject, CGRect(x: 0.25, y: 0.3, width: 0.5, height: 0.5), lens: 1, subject: 1, score: 0.88)
+        let c = o(.subject, CGRect(x: 0.5, y: 0.5, width: 0.25, height: 0.25), lens: 2, subject: 1, score: 0.85)
         let wide = o(.wide, whole, lens: 0.5, subject: 1, score: 0.4)
-        XCTAssertTrue(ShotFinder.choose([a, b, wide], max: 1, input: input).contains { ShotFinder.isWholeView($0) })
+        let two = ShotFinder.choose([a, b, c, wide], max: 2, input: input)
+        XCTAssertEqual(two.count, 2)
+        XCTAssertEqual(two.first, a)
+        XCTAssertTrue(two.contains { ShotFinder.isWholeView($0) })
+        // With room for one, it stays the best frame.
+        XCTAssertEqual(ShotFinder.choose([a, b, c, wide], max: 1, input: input), [a])
+    }
+
+    /// A strong close-up isn't lost for a framed shot that's ruled out anyway (it cuts something).
+    func testCloseUpKeptWhenTheOthersAreRuledOut() {
+        let box = CGRect(x: 0.3, y: 0.3, width: 0.3, height: 0.3)
+        let input = ShotFinder.Input(subjects: [object(1, box, confidence: 0.9)], zoom: 0.5, lenses: [0.5, 1, 2])
+        let close = o(.detail, CGRect(x: 0.35, y: 0.35, width: 0.2, height: 0.2), lens: 2, subject: 1, score: 0.6)
+        let cutting = o(.subject, CGRect(x: 0.4, y: 0.4, width: 0.5, height: 0.5), lens: 1, subject: 1, score: 0.5, notes: "cuts object")
+        let dim = o(.wide, whole, lens: 0.5, subject: 1, score: 0.25)
+        XCTAssertFalse(ShotFinder.choose([close, cutting, dim], input: input).isEmpty)
+    }
+
+    /// Auto's steps and the scene ideas never see the ultra-wide when a close face fits at 1×.
+    func testWayOutOnlyForThePicker() {
+        let p = StableSubject(id: 1, kind: .person, box: CGRect(x: 0.3, y: 0.2, width: 0.4, height: 0.8), confidence: 0.9, eyesOpen: true, speed: 0)
+        let face = CGRect(x: 0.42, y: 0.25, width: 0.16, height: 0.15)
+        let input = ShotFinder.Input(subjects: [p], zoom: 0.5, lenses: [0.5, 1, 2], faces: [face])
+        XCTAssertFalse(ShotFinder.candidates(input).contains { $0.lens < 0.99 })
+        // The picker's own pass may keep it, but only as a last way out.
+        XCTAssertTrue(ShotFinder.candidates(input, wayOut: true).filter { $0.lens < 0.99 }.allSatisfy { $0.notes.contains("faces fit closer") })
     }
 
     /// A group crop that cuts someone short loses to a whole view that scores higher.

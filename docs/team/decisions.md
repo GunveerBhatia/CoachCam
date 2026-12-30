@@ -120,3 +120,8 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
   Not done: a waist-up option for "man" (needs a new frame type); market (both builds the same,
   photographer yes, everyday user no). Hand-drawn photo tests: first picks unchanged; hurried
   views: whole view first 20 of 136 (limit 20).
+- Tester round 1 on the real-detection picker: REJECT (the "faces fit closer" whole view leaked
+  into Auto's steps and the scene ideas; a strong close-up could be dropped for a frame ruled out
+  later, leaving no pick). Fixed: the way-out whole view only in the picker's own pass
+  (`candidates(wayOut:)`); the close-up rule checks the frames that can really be first; the
+  always-offered whole view skips max 1 and near-duplicates. Tests added for each.

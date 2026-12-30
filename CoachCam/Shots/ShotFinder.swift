@@ -48,7 +48,7 @@ enum ShotFinder {
     static let smallestSide: CGFloat = 1.0 / 16
 
     static func options(_ input: Input, max count: Int = 4) -> [ShotOption] {
-        choose(candidates(input), max: count, input: input)
+        choose(candidates(input, wayOut: true), max: count, input: input)
     }
 
     /// `a` lies wholly within `r`.
@@ -70,7 +70,9 @@ enum ShotFinder {
 
     // MARK: - Candidates
 
-    static func candidates(_ input: Input) -> [ShotOption] {
+    /// `wayOut`: also keep the whole view where a close face rules out the ultra-wide, as a last
+    /// way out for the picker only (Auto's steps and the scene ideas never use it).
+    static func candidates(_ input: Input, wayOut: Bool = false) -> [ShotOption] {
         let sides = input.lenses
             .filter { $0 >= input.zoom * 0.99 }
             .map { (lens: $0, side: min(1, input.zoom / $0)) }
@@ -81,7 +83,7 @@ enum ShotFinder {
         var out: [ShotOption] = []
         for (lens, side) in sides {
             for frame in positions(side: side, input: input) {
-                if let o = judge(frame, lens: lens, widest: side >= widest - 0.0001, look: look) { out.append(o) }
+                if let o = judge(frame, lens: lens, widest: wayOut && side >= widest - 0.0001, look: look) { out.append(o) }
             }
         }
         if let light = lightFrame(input, sides: sides, look: look) { out.append(light) }
@@ -159,6 +161,7 @@ enum ShotFinder {
         return cutSides == 0 ? .whole : .cut(Double(1 - inside))
     }
 
+    /// `widest`: the widest frame of a picker's way-out pass (see `candidates(wayOut:)`).
     private static func judge(_ frame: CGRect, lens: CGFloat, widest: Bool, look: Look) -> ShotOption? {
         let input = look.input
         let subjects = input.subjects.filter { !$0.isScene }
@@ -672,7 +675,8 @@ enum ShotFinder {
         // (Real detection: a box that fills the view is the view, not a thing — a bed, a sofa.)
         let firm = notLight.filter { !weakSubject($0) && !($0.kind == .detail && $0.lens > 1.01)
             && !$0.notes.contains("faces fit closer") }
-        if firm.contains(where: { $0.score >= 0.3 }) { notLight = firm }
+        // (Only if one of them could really be first: scores enough and isn't ruled out below.)
+        if firm.contains(where: { $0.score >= 0.3 && !$0.notes.contains("cuts ") && !isOffMiddle($0) }) { notLight = firm }
         let withThem = notLight.filter { $0.subjectID.map(closePeople.contains) ?? false }
         if !withThem.isEmpty { notLight = withThem }
         let clean = notLight.filter { !$0.notes.contains("cuts ") && !isOffMiddle($0) && !$0.notes.contains("faces fit closer") }
@@ -721,8 +725,8 @@ enum ShotFinder {
             rest.removeAll { $0 == next }
         }
         // Always a way out: the whole view is one of the options.
-        if !picked.contains(where: isWholeView), let wide = all.filter(isWholeView).max(by: { $0.score < $1.score }),
-           wide.score >= 0.3 {
+        if count > 1, !picked.contains(where: isWholeView), let wide = all.filter(isWholeView).max(by: { $0.score < $1.score }),
+           wide.score >= 0.3, !picked.contains(where: { same($0, wide) }) {
             if picked.count >= count { picked.removeLast() }
             picked.append(wide)
         }
