@@ -15,7 +15,7 @@ enum UnderstandText {
     static let keepApple = "Keep on this phone"
     static let keyWorks = "Key works"
     static let keyNotWorking = "This key isn't working. Klarity will keep using Apple's model."
-    static let keyFooter = "Only needed for Gemini ideas. Stays on this phone."
+    static let keyFooter = "Only needed for Gemini ideas. Kept in this phone's Keychain; sent only to Google with each request."
     static let consentLabel = "Send camera view to Google"
     static let noStill = "No camera view to compare. Close this, point the camera at something and try again."
 

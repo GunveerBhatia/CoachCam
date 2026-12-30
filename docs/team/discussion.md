@@ -815,3 +815,52 @@ Part 2 — Tester: REJECT: unlimited Gemini calls (15–40+/min while wandering)
   it; I'd add it next round if you agree.
 - Only the iPhone proves: the 6 s gap feels fine while walking; reuse holds across a Manual shot on
   one table (fingerprint after the zoom-out); cancel on look again shows no late caption.
+
+## Tester — Part 2 round 2 (1ab6c83, ddb16a9; read by code, CI for 2c7f111 still queued)
+
+**Blockers, all fixed**
+1. Budget: `GeminiBudget` is pure and right (reuse checked first, then in flight, day, minute, 6 s
+   gap). Cancelled calls still count toward minute and day (good: the request went out). Tests
+   cover a look every 1 s and every 0.1 s for 60 s (≤ 10), same scene (1 call), day cap across
+   restarts, new day. `reset()` cancels the Task → `Deadline` onCancel → URLSession task; stale
+   read returns at once by `callNumber`; test checks the stub saw the stop. Day count saved on
+   every call, read in `init`, ignored if the date differs. One instance (FindCamera) owns it.
+2. Notice: ShootScreen sheet and FindCamera request gone. Only Settings (key save, switch),
+   Shot ideas (Gemini + key + unanswered) and Compare (user's own tap). No key → quiet Apple.
+3. Pill: picker label goes through `SceneValidator.caption`; words-only question deleted.
+4. Dots: `attach` returns names only; `applyIdeas` no longer touches `board`/`options`/`places`.
+5. Debug switch present, logged at Find start, takes effect next look; off = no
+   SceneUnderstanding call, old picker with the picture.
+
+Should-fixes done: no-key message once ever and only for a user-chosen Gemini model; caption
+banned words (also added to the Gemini prompt); faces padded 15% + forehead/chin replay; pill
+frozen while aiming; Compare shows the still.
+
+**Part 1** still right: `planAfterPause` marks wide only from an analysed frame's own
+`FrameObservation.zoom` (set from `FrameInfo.zoom` in FrameAnalyzer), ≤ wide × 1.03; clock and
+pause-end calls pass nil and can't mark it; gives up after `wideWait`.
+
+**Should fix (not blocking)**
+- Compare bypasses the budget and the day count (`SceneUnderstanding.swift` `compare`): one tap
+  = one call per Gemini model. Count them in `dayCount` (call `budget.started` per row).
+- Reuse at ≤ 15 bits while a set "move" is ≥ 16: a small turn to the next thing on the table
+  keeps the old caption for 60 s. Use 10 bits; phone test decides.
+- Settings footer still says the key "stays on this phone" while Save sends it to Google to
+  test. Add "Save checks it with Google once."
+- "Keep on this phone" from the Settings sheet leaves consent nil (only the switch goes off), so
+  the next key save asks again. Set `consent = false` there.
+- Debug footer says "as before", but off now also filters picker labels and drops the
+  words-only fallback. Say "build 63 picker, picture only".
+- Each look's `beginUnderstanding` → `reset()` cancels a call still on its way; while wandering
+  most calls are cancelled (budget still holds). Log the count of cancelled calls so the phone
+  test can see it.
+
+**Challenge, Designer:** banning "view", "shot" and "area" in captions also kills good ones
+("Sea view at dusk", "Picnic area by lake"). Either accept that loss in decisions.md or ban only
+when the word is the caption's subject ("View of room"). I'd keep the ban for now: no label beats a vague one.
+
+**Only the iPhone proves:** 6 s gap feels fine walking; reuse survives a Manual shot (zoom-out
+fingerprint); cancel shows no late caption; wide-zoom check never stalls a set on the front camera.
+Phone test unchanged from round 1 (2 min walk ≤ 20 `gemini call` lines; 5 shots of one table → 1).
+
+Part 2 — Tester: APPROVE

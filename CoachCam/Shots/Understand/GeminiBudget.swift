@@ -32,7 +32,7 @@ struct GeminiBudget {
     var perDay = 300
     var reuseFor: Double = 60
     /// Fingerprints this close (of 64 bits) are the same scene (a "move" in a set is ≥ 16).
-    var sameSceneBits = 15
+    var sameSceneBits = 10
 
     /// Start times of calls in the last minute (seconds, any steady clock).
     private(set) var recent: [Double] = []

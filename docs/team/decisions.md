@@ -100,3 +100,7 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
   scoring >= 0.45 (spec draft said 0.3). Replay: at 0.3 "breakfast" fell to a 0.47 whole view
   "cut by the view", worse than build 63's plate close-up (owner: worse than build 63 = failure).
   SPEC v5 updated. Tester's challenge noted.
+- v5 Part 2: Tester APPROVE (round 2), Privacy APPROVE. Lead: same-scene reuse at <= 10 bits
+  (was 15) so a turn to the next thing gets a fresh reading; key footer made honest. Kept the
+  ban on "view/shot/area" in captions for now (loses "Sea view at dusk"; tester agrees).
+  Open: Compare isn't counted in the call budget (one call per Gemini model per tap).
