@@ -153,7 +153,7 @@ struct GeminiClient: Sendable {
     static let prompt = """
         You are a photographer next to the user. Look at this camera frame and say what is HAPPENING. \
         caption: 2–5 exact words naming who or what and the action, like "Woman reading menu" or "Papaya on a plate". \
-        Never use vague words: object, thing, item, detail, person, people, scene, image, photo, picture, stuff. \
+        Never use vague words: object, thing, item, detail, person, people, scene, image, photo, picture, stuff, something, someone, shot, view, area, background, close-up. \
         mustKeep: things that must stay in frame for the photo to make sense (her face, hands, the menu). \
         ideas: 3–4 clearly different shots (use close, medium and wide). name is 2–3 words. \
         tip is one short step the person can do right now with a phone (step left, crouch, wait for them to look up); \

@@ -43,8 +43,14 @@ Flow: **SEE** (camera + Vision) → **UNDERSTAND** (Gemini / Apple / rules) → 
 - UI: caption in the existing pill; selected dot's idea name + tip in the tip line; "Finding
   your shot" after 0.5 s of waiting. Options: "Shot ideas" model list, Compare. Settings: "Gemini
   (optional)" key field with plain errors ("Your Gemini key isn't working — using Apple's model").
-  One-time notice before the first online scan ("sends a small still of the camera view to
-  Google; on the free tier Google may use it") with Allow / Keep on this phone; switch in Settings.
+  Notice ("sends a small still of the camera view to Google; on the free tier Google may use it")
+  with Allow / Keep on this phone: in Settings right after a key is saved, in Shot ideas when a
+  Gemini model is chosen with a key, and on the Settings switch. Never over the camera. No key:
+  Gemini is skipped, Apple's model used, nothing shown.
+- Gemini budget: one call in flight; ≥ 6 s between calls; same scene (fingerprint ≤ 15 of 64
+  bits) within 60 s reuses the last reading; ≤ 10 calls/minute, ≤ 300/day (kept per date);
+  over a cap Apple's model is used quietly (logged once); reset/look again/camera stop cancels
+  the request.
 - Compare: same still to every model, side-by-side caption, ideas, time; also logged.
 
 ## Testing

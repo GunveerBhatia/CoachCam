@@ -130,8 +130,8 @@ struct LookSession {
 /// UNDERSTAND for one look, on screen (pure; tested in UnderstandWiringTests).
 ///
 /// The rules' frames show at once; the scene reading comes later (Gemini → Apple → rules).
-/// Only the FIRST answer for the current look may change anything, and only once; a later or
-/// stale answer is only logged. "Finding your shot" shows only after half a second of waiting.
+/// Only the FIRST answer for the current look may add words (names on the shown dots, the
+/// pill); dots never move. A later or stale answer is only logged. "Finding your shot" shows only after half a second of waiting.
 struct UnderstandLook: Equatable {
     /// Wait this long for a reading before the tip line says "Finding your shot…".
     static let findingAfter = 0.5
@@ -194,12 +194,13 @@ enum UnderstandWiring {
     }
 
     /// The name pill above the frame. A reading wins: its own caption or nothing (never an
-    /// invented or vague one). Without a reading, the on-device picker's label (build 63) —
-    /// held back while a Gemini reading is still expected, so the pill doesn't change twice.
+    /// invented or vague one). Without a reading, the on-device picker's label (build 63) if it
+    /// passes the same caption rules — held back while a Gemini reading is still expected, so
+    /// the pill doesn't change twice.
     static func pill(reading: SceneReading?, answered: Bool, holdPicker: Bool, pickerLabel: String?) -> String? {
         if let reading { return reading.caption.flatMap(SceneValidator.caption) }
         if holdPicker && !answered { return nil }
-        return pickerLabel
+        return pickerLabel.flatMap(SceneValidator.caption)
     }
 
     /// The picker's tip, by the same rule as the pill (nil while a reading is in charge).
@@ -215,28 +216,20 @@ enum UnderstandWiring {
         return n.text
     }
 
-    /// What a plan does to the options on screen.
+    /// What a plan does to the options on screen: names only, never a move.
     struct Attached: Equatable {
-        /// The options to show, first unchanged. Kept options keep their ids; new ones have id 0
-        /// (the board gives them one).
-        var options: [ShotOption]
-        /// Ideas by index in `options`.
+        /// Ideas by index in the shown options.
         var ideas: [Int: SceneReading.Idea]
-        /// The non-first options were replaced (only when allowed).
-        var replaced: Bool
-        /// Ideas that ended up on no option (log).
+        /// Ideas that ended up on no shown option (log).
         var dropped: [String]
     }
 
-    /// Attaches the plan's ideas to the shown options. The first option never changes; it only
-    /// gains its idea. A placed idea on a frame already shown (IoU ≥ 0.5) names that dot. If
-    /// some placed ideas are on frames not shown and `mayReplace` (nothing touched yet), the
-    /// dots become: the named shown dots, then the new idea frames, then unnamed old dots that
-    /// don't overlap, up to `maxOthers`. Otherwise nothing moves; unmatched ideas are dropped.
-    static func attach(_ plan: IdeaPlan, reading: SceneReading, to shown: [ShotOption], mayReplace: Bool,
-                       maxOthers: Int = 3) -> Attached {
+    /// Attaches the plan's ideas to the shown options. Shown dots are frozen: nothing is added,
+    /// removed or moved. The first option only gains its idea; a placed idea on a frame already
+    /// shown (IoU ≥ 0.5) names that dot; every other idea is dropped.
+    static func attach(_ plan: IdeaPlan, reading: SceneReading, to shown: [ShotOption]) -> Attached {
         guard let first = shown.first else {
-            return Attached(options: shown, ideas: [:], replaced: false, dropped: reading.ideas.map(\.name))
+            return Attached(ideas: [:], dropped: reading.ideas.map(\.name))
         }
         let same: (CGRect, CGRect) -> Bool = { $0.iou($1) >= IdeaPlacer.distinctIoU }
         var ideas: [Int: SceneReading.Idea] = [:]
@@ -247,41 +240,12 @@ enum UnderstandWiring {
             others.removeFirst()
             if plan.first.map({ same($0.rect, first.rect) }) ?? false { ideas[0] = fi }
         }
-        var unmatched: [PlacedIdea] = []
         for p in others {
             if let i = shown.indices.dropFirst().first(where: { ideas[$0] == nil && same(shown[$0].rect, p.option.rect) }) {
                 ideas[i] = p.idea
-            } else if !same(first.rect, p.option.rect) {
-                unmatched.append(p)
             }
         }
-        let attachedNames = Set(ideas.values.map(\.name))
-        func droppedNames(_ kept: Set<String>) -> [String] {
-            reading.ideas.map(\.name).filter { !kept.contains($0) }
-        }
-        guard mayReplace, !unmatched.isEmpty else {
-            return Attached(options: shown, ideas: ideas, replaced: false, dropped: droppedNames(attachedNames))
-        }
-        var list = [first]
-        var newIdeas: [Int: SceneReading.Idea] = [:]
-        if let fi = ideas[0] { newIdeas[0] = fi }
-        for i in shown.indices.dropFirst() where ideas[i] != nil && list.count <= maxOthers {
-            newIdeas[list.count] = ideas[i]
-            list.append(shown[i])
-        }
-        for p in unmatched where list.count <= maxOthers {
-            guard !list.contains(where: { same($0.rect, p.option.rect) }) else { continue }
-            newIdeas[list.count] = p.idea
-            var o = p.option
-            o.id = 0
-            list.append(o)
-        }
-        for i in shown.indices.dropFirst() where ideas[i] == nil && list.count <= maxOthers {
-            guard !list.contains(where: { same($0.rect, shown[i].rect) }) else { continue }
-            list.append(shown[i])
-        }
-        let replaced = list.map(\.rect) != shown.map(\.rect)
-        return Attached(options: list, ideas: newIdeas, replaced: replaced,
-                        dropped: droppedNames(Set(newIdeas.values.map(\.name))))
+        let kept = Set(ideas.values.map(\.name))
+        return Attached(ideas: ideas, dropped: reading.ideas.map(\.name).filter { !kept.contains($0) })
     }
 }

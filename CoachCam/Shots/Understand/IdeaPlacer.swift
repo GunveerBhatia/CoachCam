@@ -111,12 +111,20 @@ enum IdeaPlacer {
         frame.insetBy(dx: frame.width / 4, dy: frame.height / 4).contains(p)
     }
 
-    /// Any face partly in the frame (and not cut only by the view's own edge).
+    /// Vision's face box is tight (brows to chin): each side is padded by this much of the
+    /// face's size before the cut check, so a frame edge at the hairline or chin counts as a cut.
+    static let facePad: CGFloat = 0.15
+
+    static func padded(_ face: CGRect) -> CGRect {
+        face.insetBy(dx: -face.width * facePad, dy: -face.height * facePad)
+    }
+
+    /// Any face partly in the frame whose padded box runs past it (not only at the view's edge).
     static func cutsFace(_ frame: CGRect, _ faces: [CGRect]) -> Bool {
         faces.contains { f in
             let inter = f.intersection(frame)
             guard !inter.isNull, inter.area > 0 else { return false }
-            return isCut(f, by: frame)
+            return isCut(padded(f), by: frame)
         }
     }
 
@@ -173,7 +181,7 @@ enum IdeaPlacer {
         /// A close-up keeps the faces (a portrait); wider shots keep the people at least
         /// waist-up and whole bodies/animals wholly in.
         func allows(_ frame: CGRect, close: Bool) -> Bool {
-            if faces.contains(where: { IdeaPlacer.isCut($0, by: frame) }) { return false }
+            if faces.contains(where: { IdeaPlacer.isCut(IdeaPlacer.padded($0), by: frame) }) { return false }
             if close { return true }
             if people.contains(where: { !IdeaPlacer.holdsWhole($0, frame, faces: allFaces) }) { return false }
             return !whole.contains { IdeaPlacer.isCut($0, by: frame) }

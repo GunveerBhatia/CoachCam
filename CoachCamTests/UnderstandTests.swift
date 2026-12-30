@@ -18,6 +18,7 @@ final class StubURLProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var _reply: Reply?
     nonisolated(unsafe) private static var _sent: [(request: URLRequest, body: Data)] = []
+    nonisolated(unsafe) private static var _stoppedBeforeReply = 0
 
     static var reply: Reply? {
         get { lock.lock(); defer { lock.unlock() }; return _reply }
@@ -28,8 +29,13 @@ final class StubURLProtocol: URLProtocol {
         lock.lock(); defer { lock.unlock() }; return _sent
     }
 
+    /// Requests whose loading was stopped (the URLSession task cancelled) before the reply.
+    static var stoppedBeforeReply: Int {
+        lock.lock(); defer { lock.unlock() }; return _stoppedBeforeReply
+    }
+
     static func reset() {
-        lock.lock(); _reply = nil; _sent = []; lock.unlock()
+        lock.lock(); _reply = nil; _sent = []; _stoppedBeforeReply = 0; lock.unlock()
     }
 
     private let stopLock = NSLock()
@@ -48,7 +54,11 @@ final class StubURLProtocol: URLProtocol {
         }
         let url = request.url!
         let deliver = { [weak self] in
-            guard let self, !self.isStopped else { return }
+            guard let self else { return }
+            guard !self.isStopped else {
+                Self.lock.lock(); Self._stoppedBeforeReply += 1; Self.lock.unlock()
+                return
+            }
             if let e = r.error {
                 self.client?.urlProtocol(self, didFailWithError: e)
                 return
@@ -303,6 +313,13 @@ final class UnderstandTests: XCTestCase {
         XCTAssertNil(SceneValidator.caption("Room 101 door"))                      // digits
         XCTAssertNil(SceneValidator.caption("Extraordinarily magnificent unbelievable scenery"))   // > 40 chars
         XCTAssertEqual(SceneValidator.caption("Dog's well-earned nap"), "Dog's well-earned nap")
+        // Generic captions the tester found.
+        for vague in ["Something on table", "Someone sitting down", "Close-up shot", "Closeup of cake", "View of room",
+                      "Sunny area", "Blurry background", "Wide shots"] {
+            XCTAssertNil(SceneValidator.caption(vague), vague)
+        }
+        // Idea names may still say close-up or view.
+        XCTAssertNotNil(SceneValidator.idea(.init(name: "Face close-up", distance: "close", height: "eye", tip: "Step in")))
     }
 
     func testIdeaRulesDedupeAndMustKeep() {
@@ -406,18 +423,116 @@ final class UnderstandTests: XCTestCase {
         XCTAssertEqual(StubURLProtocol.sent.count, 1, "a known bad key isn't sent again")
     }
 
+    /// A fresh, empty settings store for one test.
+    func defaults(_ name: String = #function) -> UserDefaults {
+        let suite = "test." + name
+        let d = UserDefaults(suiteName: suite)!
+        d.removePersistentDomain(forName: suite)
+        return d
+    }
+
     @MainActor
-    func testNoKeyToldOnce() async {
-        let u = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()), isOnline: { true })
-        let o = await u.read(still: still(), model: .flashLite, consentGiven: true, key: nil)
-        XCTAssertEqual(o.userMessage, GeminiClient.Failure.noKey.userMessage)
+    func testNoKeyToldOnceEverAndOnlyAfterChoosingGemini() async {
+        // Default user (never chose a model), no key: Apple, nothing said, nothing sent.
+        let d = defaults()
+        let quiet = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()),
+                                       defaults: d, isOnline: { true })
+        let a = await quiet.read(still: still(), model: .flashLite, consentGiven: false, key: nil)
+        XCTAssertNil(a.userMessage)
+        XCTAssertEqual(a.source, .apple)
+        // Chose Gemini themselves: told once…
+        UnderstandSettings.choose(.flashLite, defaults: d)
+        let u = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()),
+                                   defaults: d, isOnline: { true })
+        let b = await u.read(still: still(), model: .flashLite, consentGiven: false, key: nil)
+        XCTAssertEqual(b.userMessage, GeminiClient.Failure.noKey.userMessage)
+        XCTAssertEqual(b.source, .apple)
+        // …and never again, not even after a restart (a new instance, same settings).
+        let later = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()),
+                                       defaults: d, isOnline: { true })
+        let c = await later.read(still: still(), model: .flashLite, consentGiven: true, key: nil)
+        XCTAssertNil(c.userMessage)
+        XCTAssertTrue(StubURLProtocol.sent.isEmpty)
+    }
+
+    // MARK: Gemini call budget
+
+    @MainActor
+    func testSameSceneReusesTheLastReadingWithoutACall() async throws {
+        try reply("gemini-ok")
+        let u = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()),
+                                   budget: GeminiBudget(minGap: 0), defaults: defaults(), isOnline: { true })
+        let fp: UInt64 = 0xF0F0_F0F0_1234_5678
+        let first = await u.read(still: still(), model: .flashLite, consentGiven: true, key: key, fingerprint: fp)
+        XCTAssertEqual(first.reading?.caption, "Woman reading menu")
+        for i in 0..<5 {
+            u.reset()   // After each shot: a new look on the same table.
+            let again = await u.read(still: still(), model: .flashLite, consentGiven: true, key: key,
+                                     fingerprint: fp ^ UInt64(i))   // A few bits of jitter.
+            XCTAssertEqual(again.reading?.caption, "Woman reading menu")
+            XCTAssertEqual(again.source, .flashLite)
+        }
+        XCTAssertEqual(StubURLProtocol.sent.count, 1, "same scene within 60 s: one call")
+    }
+
+    @MainActor
+    func testSecondCallWithinSixSecondsUsesApple() async throws {
+        try reply("gemini-ok")
+        let u = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()),
+                                   defaults: defaults(), isOnline: { true })
+        _ = await u.read(still: still(), model: .flashLite, consentGiven: true, key: key, fingerprint: 0)
+        u.reset()
+        let second = await u.read(still: still(), model: .flashLite, consentGiven: true, key: key, fingerprint: ~0)
+        XCTAssertEqual(second.source, .apple)
+        XCTAssertNil(second.userMessage, "over the budget: quietly")
+        XCTAssertEqual(StubURLProtocol.sent.count, 1)
+    }
+
+    @MainActor
+    func testDayCapIsKeptAcrossRestarts() async throws {
+        try reply("gemini-ok")
+        let d = defaults()
+        d.set(GeminiBudget.dayString(Date()), forKey: SceneUnderstanding.dayKey)
+        d.set(300, forKey: SceneUnderstanding.dayCountKey)
+        let u = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()),
+                                   defaults: d, isOnline: { true })
+        let o = await u.read(still: still(), model: .flashLite, consentGiven: true, key: key)
         XCTAssertEqual(o.source, .apple)
+        XCTAssertTrue(StubURLProtocol.sent.isEmpty, "300 today: no call")
+        // Yesterday's count doesn't carry over; a call is saved with today's date.
+        d.set("2000-01-01", forKey: SceneUnderstanding.dayKey)
+        let fresh = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()),
+                                       defaults: d, isOnline: { true })
+        let p = await fresh.read(still: still(), model: .flashLite, consentGiven: true, key: key)
+        XCTAssertEqual(p.source, .flashLite)
+        XCTAssertEqual(d.integer(forKey: SceneUnderstanding.dayCountKey), 1)
+        XCTAssertEqual(d.string(forKey: SceneUnderstanding.dayKey), GeminiBudget.dayString(Date()))
+    }
+
+    @MainActor
+    func testResetCancelsTheRequestOnItsWay() async throws {
+        try reply("gemini-ok", delay: 1.2)
+        let u = SceneUnderstanding(gemini: client(timeout: 3), apple: StubSceneReader(reading: appleReading()),
+                                   geminiDeadline: 3, defaults: defaults(), isOnline: { true })
+        let start = Date()
+        async let o = u.read(still: still(), model: .flashLite, consentGiven: true, key: key)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(u.budget.inFlight)
+        u.reset()
+        let outcome = await o
+        XCTAssertFalse(outcome.fresh)
+        XCTAssertNil(outcome.reading, "a stale look doesn't ask Apple either")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.0, "returns at once, doesn't wait for the reply")
+        XCTAssertFalse(u.budget.inFlight)
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertEqual(StubURLProtocol.stoppedBeforeReply, 1, "the URLSession task itself was cancelled")
     }
 
     @MainActor
     func testLateAnswerAfterFreezeDoesNotReplaceShownResult() async throws {
         try reply("gemini-ok")
-        let u = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()), isOnline: { true })
+        let u = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()),
+                                   budget: GeminiBudget(minGap: 0), defaults: defaults(), isOnline: { true })
         let first = await u.read(still: still(), model: .flashLite, consentGiven: true, key: key)
         XCTAssertTrue(first.fresh)
         XCTAssertEqual(u.shown?.reading?.caption, "Woman reading menu")
@@ -547,5 +662,19 @@ final class UnderstandTests: XCTestCase {
         XCTAssertNil(plan.firstIdea)
         // One wide frame only: the second wide idea and the close idea can't be placed.
         XCTAssertEqual(plan.placed.map(\.idea.name), ["Whole street"])
+    }
+
+    /// Vision's face box is brows to chin. A frame whose edge sits at the forehead or the chin
+    /// passed the old check; padded by 15% a side, it's a cut.
+    func testFrameEndingAtTheForeheadOrChinCutsTheFace() {
+        let faces = womanInput().faces   // (0.43, 0.22, 0.14 × 0.12): top 0.22, chin 0.34
+        let atForehead = CGRect(x: 0.25, y: 0.215, width: 0.5, height: 0.5)
+        let atChin = CGRect(x: 0.3, y: 0.0, width: 0.4, height: 0.345)
+        let roomy = CGRect(x: 0.25, y: 0.1, width: 0.5, height: 0.5)
+        XCTAssertTrue(IdeaPlacer.cutsFace(atForehead, faces))
+        XCTAssertTrue(IdeaPlacer.cutsFace(atChin, faces))
+        XCTAssertFalse(IdeaPlacer.cutsFace(roomy, faces))
+        // The view's own edge isn't a cut.
+        XCTAssertFalse(IdeaPlacer.cutsFace(CGRect(x: 0, y: 0, width: 1, height: 1), faces))
     }
 }

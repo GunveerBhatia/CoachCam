@@ -456,12 +456,6 @@ final class PickerTextTests: XCTestCase {
         XCTAssertNil(PickerText.parse("I think the second one is best.", count: 3))
         XCTAssertNil(PickerText.cleanLabel("Cat"), "one word isn't a label")
     }
-
-    func testDescribesFramesInWords() {
-        let o = ShotOption(kind: .subject, rect: CGRect(x: 0.1, y: 0.2, width: 0.25, height: 0.25), lens: 2, score: 1,
-                           subjectKind: .person)
-        XCTAssertEqual(PickerText.describe(o), "a person, on the left, 2x lens")
-    }
 }
 
 // MARK: - Timing

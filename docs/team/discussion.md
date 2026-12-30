@@ -702,3 +702,116 @@ Part 1 — Tester: APPROVE
   want find-time candidates instead.
 - No debug off switch for UNDERSTAND yet (DebugView not in my file list this round). Choosing
   "Apple" on iOS 26 gives build 63 behaviour.
+
+## Tester — Part 2 "understand the scene" (baf6454, 6957357, 20e82c3)
+
+Read all three diffs plus SceneUnderstanding, LookSession, GeminiClient, Deadline, KeyStore,
+IdeaPlacer, validator, Apple reader, Compare and the wiring. Good: key only in the header, never
+logged (only "saved/none" and failure kinds); Keychain ThisDeviceOnly; still has no EXIF/GPS
+(APP1/APP13 stripped, drawn fresh); consent checked in both read and Compare; Compare with no
+still says so; stale answers are dropped by generation + token (look again, camera stop, a pick);
+user messages once per session; Deadline cancels the Gemini request on timeout; the shutter path
+is untouched (all reading is off the main path, nothing awaits it).
+
+**How often is Gemini called?** Once per look, no cap. A look starts after 0.35 s steady; a
+shown result looks again after a 0.3 rad turn held 1 s; a look still finding is dropped after
+0.3 s of shake and the next steady moment calls again. Every Manual shot and every finished set
+also ends in `clearLook` → a new look → a new call on the same scene. In-flight calls are not
+cancelled on reset. Estimate while wandering and pausing: 15–40 calls/min; hand jitter during
+finding can push past 60. Flash-Lite free tier is about 15/min → 429 within a minute, then
+Apple for 60 s, repeat; daily quota gone in under an hour of use. On a paid key: money.
+
+**Blockers**
+1. No rate limit / reuse (`FindCamera.swift:881`, `SceneUnderstanding.read`). Fix: one Gemini
+   call in flight at a time (a look that starts while one is running uses Apple/rules); at least
+   6 s between calls (≤ 10/min); reuse the last reading for 60 s if the image fingerprint is
+   within the "same scene" distance (covers "after each shot" and "same scene twice"); cancel the
+   request Task on `reset()`. Log calls in the last minute in the debug screen. Test: 60 s of
+   simulated looks every 1 s → ≤ 10 Gemini calls.
+2. The Google notice pops over the camera for users with no key (`FindCamera.swift:1195`,
+   `UnderstandText.needsNotice`, `ShootScreen.swift:93`). Default model is Flash-Lite, consent is
+   nil, so every new user gets a "send to Google?" sheet the first time they hold still — the
+   exact moment they're about to press the shutter — and again every launch if they swipe it
+   away. Gemini can't run without a key anyway. Fix: `needsNotice` also requires a saved key;
+   ask in Settings right after the key is saved (and in Options/Compare as now), never over the
+   camera. Then the camera never shows the sheet.
+3. Generic picker words still reach the pill. `LookSession.swift:202` returns `pickerLabel`
+   unchecked, and on phones without image input the old picker is still asked in words built
+   from `PickerText.describe` (`ShotPicker.swift:181`; runs whenever Gemini is expected or the
+   Apple reader is missing). That's how "An object in the middle" got labels before — the owner
+   said no. Fix: `pill` returns `pickerLabel.flatMap(SceneValidator.caption)`; drop the
+   words-only fallback (no image → no label, as for the rules).
+4. Dots can move under the finger after they're shown (`FindCamera.swift:1155-1160`). Rules'
+   dots show at 0–1 s, the reading lands up to 3.5 s later and `attach` replaces them if nothing
+   was touched. A tap that lands just after the swap hits nothing and becomes "your own" frame at
+   a random spot (Manual starts aiming at it). Owner: "once shown, frozen". Fix: name the shown
+   dots only (never replace), or hold the non-first dots back until the reading/deadline and show
+   them once; never change anything within 0.5 s after a touch-down.
+5. No debug off switch for UNDERSTAND (CLAUDE.md: each new release gets one until the phone
+   test). Add "Scene reading" to DebugScreen: off = build 63 behaviour (old picker with image,
+   no Gemini, no Apple reader).
+
+**Should fix**
+- "Add a Gemini key…" (`GeminiClient.swift:21`) shows every cold launch for someone who tapped
+  Allow and has no key. Remember it in UserDefaults; show it once ever, or only in Options.
+- Banned list misses generic captions: "Something on table", "Close-up shot", "View of room",
+  "Someone sitting". Add something, someone, shot, view, area, background, close-up, various.
+- `cutsFace` (`IdeaPlacer.swift:115`) uses Vision's tight face box with a 0.004 margin: a frame
+  edge at the hairline or chin passes. Pad faces ~15% (more on top) before the cut check; add a
+  replay with a frame ending at the forehead.
+- A reading that lands while you aim still changes the pill (label refresh isn't gated on
+  `target == nil`). Freeze words once aiming starts.
+- Compare uses `latestStill`, possibly from long ago if the drawer-open refresh didn't land.
+  Show a small thumbnail of the still on the Compare screen so the owner sees what was sent.
+- Settings' key test calls Google before consent (text only, no picture). Fine, but say it in
+  the footer ("Save checks the key with Google").
+
+**Nits**
+- Auto (the default) never shows "Finding your shot" or any idea tip; only the pill changes.
+  **Designer:** the owner asked for the selected dot's idea and tip; in Auto that's never seen.
+  Decide and log it.
+- `o.notes.contains("cuts ")` is string matching on notes; a flag on ShotOption is safer.
+- Apple is asked twice when Gemini fails (picker + reader); logged, OK, but it costs heat.
+
+**Challenge, iOS developer:** "other dots replaced once if untouched" reads as freezing but isn't
+from the user's side: the screen changes 1–3 s after it settled. Same rule as Part 1: frozen
+means nothing moves. **Challenge, Product lead / Business:** nobody has written how many Gemini
+calls a minute is acceptable; put a number in SPEC (I propose ≤ 10/min, ≤ 300/day) and log it.
+
+**Only the iPhone proves:** Gemini time on cellular vs the 2.5 s cut; whether 429s show up on
+the owner's key in normal walking; Apple reader time and heat with the picker; the Keychain on a
+sideloaded build; that a reading never lands mid-tap.
+
+**Phone test adds:** walk 2 min with Flash-Lite on, then Share log and count `gemini-` lines
+(pass ≤ 20); airplane mode → "No internet" never shown, Apple caption appears; bad key → one
+message, then silent; shoot 5 Manual photos of one table → 1 Gemini call.
+
+Part 2 — Tester: REJECT: unlimited Gemini calls (15–40+/min while wandering), Google notice over the camera for users with no key, generic picker labels still reach the pill, dots can swap after showing, no debug off switch.
+
+## iOS developer — Part 2 fixes after the tester's reject (uncommitted)
+
+- Gemini budget (`Shots/Understand/GeminiBudget.swift`, pure): one call in flight, ≥ 6 s apart,
+  ≤ 10/min, ≤ 300/day (date + count in UserDefaults), same scene (fingerprint ≤ 15 of 64 bits)
+  within 60 s reuses the last reading. Over a cap: Apple, logged once. `SceneUnderstanding.reset()`
+  cancels the request Task; the URLSession task is cancelled with it (test checks the stub saw the
+  stop before its reply). Each call logs "N in the last minute · M today".
+- Notice never over the camera: ShootScreen sheet and FindCamera request removed. Shown in Settings
+  right after a key is saved (consent not true), in Shot ideas only when a key exists, and on the
+  switch. No key: skipped, Apple used, nothing shown; "Add a Gemini key" once ever, and only for
+  someone who picked a Gemini model themselves.
+- Picker label goes through `SceneValidator.caption`; the words-only Apple question is gone (no
+  image input → rules). Caption-only extra banned words (something, someone, shot, view, area,
+  background, close-up, closeup); idea names keep "Face close-up".
+- Dots: a reading only names dots already shown; nothing is added, swapped or moved.
+- Debug: "Scene reading (Gemini/Apple)", default on; off = build 63 (old picker with the picture,
+  no SceneUnderstanding call). State logged when Find the shot starts.
+- Faces padded 15% a side before the cut check; pill frozen while aiming; Compare shows the still.
+- Part 1: `planAfterPause` accepts the first analysed frame whose own zoom ≤ wide × 1.03
+  (`FrameObservation.zoom` from `FrameInfo.zoom`).
+- **Tester:** "Log calls in the last minute in the debug screen" isn't in the lead's list; it is in
+  the log on every call instead. Say if you need it on screen.
+- **Designer:** I did not add the new caption words to the Gemini prompt (not in the lead's list),
+  so Gemini may still write "Close-up of cake" and lose its pill. One line in the prompt would fix
+  it; I'd add it next round if you agree.
+- Only the iPhone proves: the 6 s gap feels fine while walking; reuse holds across a Manual shot on
+  one table (fingerprint after the zoom-out); cancel on look again shows no late caption.

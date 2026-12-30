@@ -117,6 +117,7 @@ final class FrameAnalyzer {
         tick += 1
         let geometry = FrameGeometry(rotationAngle: info.rotationAngle)
         var observation = FrameObservation(time: info.time, candidates: [], landscapeScore: landscapeScore)
+        observation.zoom = info.zoom
 
         // Cheap measurements on the full frame (luma plane).
         let luma = LumaPlane(pixelBuffer)

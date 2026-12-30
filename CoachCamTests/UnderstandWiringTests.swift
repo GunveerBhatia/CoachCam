@@ -122,15 +122,15 @@ final class UnderstandWiringTests: XCTestCase {
         let plan = IdeaPlan(first: shown[0], firstIdea: halfBody,
                             placed: [PlacedIdea(idea: halfBody, option: shown[0]),
                                      PlacedIdea(idea: wholeCafe, option: option(0, 0, 0, 1, kind: .wide, lens: 0.5))])
-        let a = UnderstandWiring.attach(plan, reading: reading(), to: shown, mayReplace: true)
-        XCTAssertFalse(a.replaced, "every placed idea is already on screen")
-        XCTAssertEqual(a.options, shown)
+        let a = UnderstandWiring.attach(plan, reading: reading(), to: shown)
         XCTAssertEqual(a.ideas[0], halfBody)
         XCTAssertEqual(a.ideas[1], wholeCafe)
         XCTAssertEqual(a.dropped, ["Menu up close"])
     }
 
-    func testNewIdeaFramesReplaceTheOtherDotsOnceWhenUntouched() {
+    /// Owner: once shown, frozen. An idea on a frame that isn't shown never adds, swaps or
+    /// moves a dot, even if nothing was touched; it is dropped (logged).
+    func testShownDotsAreOnlyNamedNeverReplaced() {
         let first = option(1, 0.2, 0.2, 0.5)
         let oldDot = option(2, 0.6, 0.0, 0.3, kind: .detail, lens: 3)
         let shown = [first, oldDot, option(3, 0, 0, 1, kind: .wide, lens: 0.5)]
@@ -139,50 +139,39 @@ final class UnderstandWiringTests: XCTestCase {
                             placed: [PlacedIdea(idea: halfBody, option: first),
                                      PlacedIdea(idea: menuUp, option: close),
                                      PlacedIdea(idea: wholeCafe, option: option(0, 0, 0, 1, kind: .wide, lens: 0.5))])
-        let a = UnderstandWiring.attach(plan, reading: reading(), to: shown, mayReplace: true)
-        XCTAssertTrue(a.replaced)
-        XCTAssertEqual(a.options.first, first, "the first pick never changes")
-        XCTAssertEqual(a.options.map(\.rect), [first.rect, shown[2].rect, close.rect, oldDot.rect],
-                       "named dots, then the new idea frame, then the old unnamed dot")
+        let a = UnderstandWiring.attach(plan, reading: reading(), to: shown)
         XCTAssertEqual(a.ideas[0], halfBody)
-        XCTAssertEqual(a.ideas[1], wholeCafe)
-        XCTAssertEqual(a.ideas[2], menuUp)
-        XCTAssertNil(a.ideas[3])
-        XCTAssertEqual(a.options[2].id, 0, "new frames get their id from the board")
-        XCTAssertTrue(a.dropped.isEmpty)
+        XCTAssertNil(a.ideas[1], "the old dot keeps no name it doesn't match")
+        XCTAssertEqual(a.ideas[2], wholeCafe)
+        XCTAssertEqual(a.ideas.keys.max(), 2, "ideas only on indices of shown dots")
+        XCTAssertEqual(a.dropped, ["Menu up close"], "an idea with no shown dot is dropped, not added")
     }
 
-    func testTouchedOptionsNeverMove() {
-        let first = option(1, 0.2, 0.2, 0.5)
-        let shown = [first, option(2, 0.6, 0.0, 0.3, kind: .detail, lens: 3)]
-        let plan = IdeaPlan(first: first, firstIdea: nil,
-                            placed: [PlacedIdea(idea: menuUp, option: option(0, 0.32, 0.3, 0.2, kind: .detail, lens: 4))])
-        let a = UnderstandWiring.attach(plan, reading: reading(), to: shown, mayReplace: false)
-        XCTAssertFalse(a.replaced)
-        XCTAssertEqual(a.options, shown)
-        XCTAssertTrue(a.ideas.isEmpty)
-        XCTAssertEqual(Set(a.dropped), ["Menu up close", "Reading at table", "Whole cafe"])
-    }
-
-    func testNeverMoreThanThreeDots() {
+    func testIdeasNeverGoBeyondTheShownDots() {
         let first = option(1, 0.3, 0.3, 0.4)
         let shown = [first, option(2, 0.0, 0.0, 0.25), option(3, 0.75, 0.0, 0.25), option(4, 0.0, 0.75, 0.25)]
         let extra = [option(0, 0.75, 0.75, 0.25), option(0, 0.4, 0.0, 0.2), option(0, 0.0, 0.4, 0.2)]
         let plan = IdeaPlan(first: first, firstIdea: nil,
                             placed: zip([menuUp, halfBody, wholeCafe], extra).map { PlacedIdea(idea: $0, option: $1) })
-        let a = UnderstandWiring.attach(plan, reading: reading(), to: shown, mayReplace: true)
-        XCTAssertTrue(a.replaced)
-        XCTAssertEqual(a.options.count, 4)
-        XCTAssertEqual(a.options.first, first)
-        XCTAssertEqual(a.ideas.count, 3)
+        let a = UnderstandWiring.attach(plan, reading: reading(), to: shown)
+        XCTAssertTrue(a.ideas.isEmpty)
+        XCTAssertEqual(Set(a.dropped), ["Menu up close", "Reading at table", "Whole cafe"])
     }
 
     func testNoOptionsMeansNothingAttached() {
         let plan = IdeaPlan(first: nil, firstIdea: nil, placed: [])
-        let a = UnderstandWiring.attach(plan, reading: reading(), to: [], mayReplace: true)
-        XCTAssertTrue(a.options.isEmpty)
+        let a = UnderstandWiring.attach(plan, reading: reading(), to: [])
         XCTAssertTrue(a.ideas.isEmpty)
-        XCTAssertFalse(a.replaced)
+        XCTAssertEqual(a.dropped.count, 3)
+    }
+
+    // MARK: The old picker's label goes through the same caption rules
+
+    func testPickerLabelMustPassTheCaptionRules() {
+        XCTAssertNil(UnderstandWiring.pill(reading: nil, answered: true, holdPicker: false, pickerLabel: "An object in the middle"))
+        XCTAssertNil(UnderstandWiring.pill(reading: nil, answered: true, holdPicker: false, pickerLabel: "Close-up shot"))
+        XCTAssertNil(UnderstandWiring.pill(reading: nil, answered: true, holdPicker: false, pickerLabel: "Something on table"))
+        XCTAssertEqual(UnderstandWiring.pill(reading: nil, answered: true, holdPicker: false, pickerLabel: "coffee cup"), "Coffee cup")
     }
 
     func testIdeaText() {

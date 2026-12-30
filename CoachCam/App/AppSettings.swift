@@ -20,4 +20,7 @@ enum SettingsKey {
     static let saveBestOnly = "saveBestOnly"
     /// Auto (true) or Manual (false).
     static let autoMode = "autoMode"
+    /// Debug switch: Scene reading (Gemini/Apple) on (default). Off = build 63: the old picker
+    /// with the picture, no SceneUnderstanding call at all.
+    static let sceneReading = "sceneReadingEnabled"
 }

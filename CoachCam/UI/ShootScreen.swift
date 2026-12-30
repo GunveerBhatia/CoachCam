@@ -45,8 +45,6 @@ struct ShootScreen: View {
     /// The current Auto set's photos, in the order taken (they fly into the slots).
     @State private var setThumbs: [UIImage] = []
     @State private var showLibrary = false
-    /// The one-time "Use Gemini for ideas?" notice (Find the shot asks at the first still moment).
-    @State private var showGeminiNotice = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -82,28 +80,13 @@ struct ShootScreen: View {
             ResultsView(data: lastData, image: lastImage, store: store, status: lastPhotoStatus) { showViewer = false }
         }
         // Anything opening over the camera ends a running set (it can't see what it's shooting).
-        .onChange(of: showLibrary || showSettings || showViewer || showOptions || showGeminiNotice) { _, covered in
+        .onChange(of: showLibrary || showSettings || showViewer || showOptions) { _, covered in
             if covered, find.setRunning { find.stopSet(reason: "a screen opened over the camera") }
         }
         // Compare models gets a still from when the drawer opened.
         .onChange(of: showOptions) { _, open in
             if open { find.refreshStill() }
         }
-        // Before the first online scan: once, never over another screen or a running set.
-        .onReceive(find.$geminiNoticeRequest.dropFirst()) { _ in
-            guard !(showLibrary || showSettings || showViewer || showOptions || showGeminiNotice),
-                  !find.setRunning, UnderstandSettings.consent == nil else { return }
-            find.geminiNoticeShown()
-            showGeminiNotice = true
-        }
-        .geminiNoticeSheet(isPresented: $showGeminiNotice, onAllow: {
-            UnderstandSettings.consent = true
-            Log.info("[UNDERSTAND] notice: Use Gemini")
-        }, onKeepApple: {
-            UnderstandSettings.consent = false
-            UnderstandSettings.model = UnderstandText.modelAfterNotice(UnderstandSettings.model, allowed: false)
-            Log.info("[UNDERSTAND] notice: Keep on this phone (shot ideas: Apple)")
-        })
         .fullScreenCover(isPresented: $showLibrary) {
             LibraryView(store: store) { showLibrary = false }
         }

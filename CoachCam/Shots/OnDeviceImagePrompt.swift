@@ -13,7 +13,7 @@ enum OnDeviceImagePrompt {
     }
 
     /// The model's reply, or nil on an iOS without image input. Throws if the model refuses
-    /// or fails (the caller then asks in words only).
+    /// or fails (the caller then leaves it to the rules).
     static func respond(instructions: String, text: String, image: CGImage) async throws -> String? {
         #if canImport(FoundationModels)
         guard #available(iOS 27.0, *) else { return nil }

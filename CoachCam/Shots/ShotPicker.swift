@@ -4,9 +4,9 @@ import Foundation
 import FoundationModels
 #endif
 
-/// What a picker is told: the numbered frames on offer (in words), what Apple's scene
-/// classifier thinks the place is, and the real view with the frames drawn and numbered on
-/// it (`ModelSketch`).
+/// What a picker is told: the real view with the frames on offer drawn and numbered on it
+/// (`ModelSketch`). The options and scene labels are kept for the log and the answer's
+/// bounds only; no frame descriptions in words are ever sent (they came back as labels).
 struct PickerFacts {
     var options: [ShotOption]
     var sceneLabels: [String]
@@ -31,37 +31,7 @@ protocol ShotPicker: AnyObject {
     func answer(_ facts: PickerFacts) async -> PickerAnswer?
 }
 
-extension ShotPicker {
-    /// The frames in words, numbered from 1, for a language model.
-    static func describe(_ facts: PickerFacts) -> String {
-        var lines: [String] = []
-        if !facts.sceneLabels.isEmpty {
-            lines.append("The place looks like: \(facts.sceneLabels.prefix(4).joined(separator: ", ")).")
-        }
-        lines.append("Candidate photos:")
-        for (i, o) in facts.options.enumerated() {
-            lines.append("\(i + 1). \(PickerText.describe(o))")
-        }
-        return lines.joined(separator: "\n")
-    }
-}
-
 enum PickerText {
-    static func describe(_ o: ShotOption) -> String {
-        let what: String
-        switch (o.kind, o.subjectKind) {
-        case (.wide, _): what = "the whole place, wide"
-        case (.light, _): what = "the brightest light in the scene"
-        case (.detail, _): what = "a close detail of an object"
-        case (_, .person?): what = "a person"
-        case (_, .animal?): what = "an animal"
-        default: what = "an object"
-        }
-        let x = o.rect.midX < 0.36 ? "on the left" : (o.rect.midX > 0.64 ? "on the right" : "in the middle")
-        let lens = o.lens < 1 ? "0.5x" : "\(Int(o.lens))x"
-        return "\(what), \(x), \(lens) lens"
-    }
-
     /// Reads "number | label | tip". Anything that doesn't follow the rules is dropped.
     static func parse(_ text: String, count: Int) -> PickerAnswer? {
         guard let line = text.split(whereSeparator: \.isNewline).map(String.init)
@@ -106,8 +76,8 @@ final class RuleShotPicker: ShotPicker {
 /// Apple's on-device language model (Apple Intelligence), when this iPhone has it turned on.
 /// It looks at the real view with the candidate frames drawn and numbered on it (where this
 /// iOS lets the model take images) with no frame descriptions in words (it copied them), and
-/// answers "number | label | tip". Without image input it is asked in words (logged).
-/// It never places a frame; that stays with the measured frames.
+/// answers "number | label | tip". Without image input (or if the image is refused) it isn't
+/// asked at all: the rules decide (logged). It never places a frame.
 final class OnDeviceShotPicker: ShotPicker {
     let name = "on-device model"
     private(set) var lastUsedImage = false
@@ -144,13 +114,6 @@ final class OnDeviceShotPicker: ShotPicker {
         Never give positions or coordinates.
         """
 
-    static let wordsOnlyInstructions = """
-        You help someone take a photo with their phone. You get numbered candidate photos \
-        described in words. Reply with exactly one line: number | label | tip. \
-        number: the best candidate. label: 2 to 4 plain words naming what the photo shows. \
-        tip: at most 6 words telling the photographer one thing to do. No numbers in the tip.
-        """
-
     /// What goes with the picture: no frame descriptions, no scene labels, only how many boxes.
     static func imageQuestion(count: Int) -> String {
         "The picture shows \(count) numbered yellow boxes, numbers 1 to \(count). "
@@ -161,30 +124,23 @@ final class OnDeviceShotPicker: ShotPicker {
         lastUsedImage = false
         #if canImport(FoundationModels)
         guard isAvailable, !facts.options.isEmpty else { return nil }
-        let words = Self.describe(facts)
-        do {
-            // With a picture, the picture only: the model copied the frame descriptions
-            // ("an object, in the middle") into its labels (owner, v5).
-            if let image = facts.image, OnDeviceImagePrompt.supported {
-                let question = Self.imageQuestion(count: facts.options.count)
-                do {
-                    if let text = try await OnDeviceImagePrompt.respond(instructions: Self.instructions, text: question, image: image) {
-                        lastUsedImage = true
-                        return PickerText.parse(text, count: facts.options.count)
-                    }
-                } catch {
-                    Log.warn("On-device picker didn't take the image (\(error.localizedDescription)); asking in words")
+        // The picture only: the model copied frame descriptions in words ("an object, in the
+        // middle") into its labels (owner, v5), so there is no words-only question any more.
+        if let image = facts.image, OnDeviceImagePrompt.supported {
+            let question = Self.imageQuestion(count: facts.options.count)
+            do {
+                if let text = try await OnDeviceImagePrompt.respond(instructions: Self.instructions, text: question, image: image) {
+                    lastUsedImage = true
+                    return PickerText.parse(text, count: facts.options.count)
                 }
+            } catch {
+                Log.warn("On-device picker didn't take the image (\(error.localizedDescription)); rules decide")
+                return nil
             }
-            let why = facts.image == nil ? "no picture" : (OnDeviceImagePrompt.supported ? "image refused" : "no image input on this iOS")
-            Log.info("[UNDERSTAND] on-device picker asked in words only (\(why))")
-            let session = LanguageModelSession(instructions: Self.wordsOnlyInstructions)
-            let response = try await session.respond(to: words + "\nWhich would a person want to post? Reply on one line: number | label | tip")
-            return PickerText.parse(response.content, count: facts.options.count)
-        } catch {
-            Log.warn("On-device picker failed: \(error.localizedDescription)")
-            return nil
         }
+        let why = facts.image == nil ? "no picture" : (OnDeviceImagePrompt.supported ? "no answer" : "no image input on this iOS")
+        Log.info("[UNDERSTAND] on-device picker not asked (\(why)); rules decide")
+        return nil
         #else
         return nil
         #endif

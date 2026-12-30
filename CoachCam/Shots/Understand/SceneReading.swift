@@ -52,6 +52,11 @@ enum SceneValidator {
         "object", "thing", "item", "detail", "person", "people", "scene", "image", "photo",
         "picture", "stuff", "subject",
     ]
+    /// More words that make a caption generic ("Something on table", "Close-up shot", "View of
+    /// room"). Captions only: idea names may say "close-up" or "view" ("Face close-up").
+    static let bannedInCaptions: Set<String> = [
+        "something", "someone", "shot", "view", "area", "background", "close-up", "closeup",
+    ]
 
     static let maxCaptionChars = 40
     static let maxTipChars = 80
@@ -87,7 +92,7 @@ enum SceneValidator {
         let t = tidy(s)
         let words = t.split(separator: " ").map(String.init)
         guard (2...5).contains(words.count), t.count <= maxCaptionChars, plainWords(t),
-              !words.contains(where: isBanned) else { return nil }
+              !words.contains(where: isBannedInCaption) else { return nil }
         return capitalized(t)
     }
 
@@ -122,11 +127,18 @@ enum SceneValidator {
         return t
     }
 
-    static func isBanned(_ word: String) -> Bool {
+    static func isBanned(_ word: String) -> Bool { isListed(word, in: banned) }
+
+    /// Banned anywhere, or one of the extra caption words.
+    static func isBannedInCaption(_ word: String) -> Bool {
+        isListed(word, in: banned) || isListed(word, in: bannedInCaptions)
+    }
+
+    static func isListed(_ word: String, in list: Set<String>) -> Bool {
         let w = word.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "'-"))
-        if banned.contains(w) { return true }
+        if list.contains(w) { return true }
         // Plurals ("things", "details", "photos").
-        return w.hasSuffix("s") && banned.contains(String(w.dropLast()))
+        return w.hasSuffix("s") && list.contains(String(w.dropLast()))
     }
 
     static func plainWords(_ s: String) -> Bool {

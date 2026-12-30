@@ -60,6 +60,8 @@ struct FrameObservation {
     var faces: [FaceSample] = []
     /// What Apple's scene classifier thinks the place is (a few words, most likely first).
     var sceneLabels: [String] = []
+    /// The frame's own display zoom (FrameInfo.zoom); nil = not from the camera (stills, tests).
+    var zoom: CGFloat?
 }
 
 /// One face: where it is (upright 0–1) and its brightness (preview luma 0–1, inner part of

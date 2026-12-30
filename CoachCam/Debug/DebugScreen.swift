@@ -7,6 +7,7 @@ struct DebugScreen: View {
     @ObservedObject var find: FindCamera
     @AppStorage(SettingsKey.smartCameraEnabled) private var smartOn = true
     @AppStorage(SettingsKey.framedWithRevert) private var framedWithRevert = true
+    @AppStorage(SettingsKey.sceneReading) private var sceneReading = true
     @ObservedObject private var shotLog = ShotLog.shared
     @ObservedObject private var metrics = Metrics.shared
     @ObservedObject private var log = LogStore.shared
@@ -29,6 +30,15 @@ struct DebugScreen: View {
                 Text("Find the shot (new, untested on a phone)")
             } footer: {
                 Text("Off = a plain camera: no analysis, no frames, no guide, full photos only. Use it to tell camera bugs from Find-the-shot bugs.")
+            }
+
+            Section {
+                Toggle("Scene reading (Gemini/Apple)", isOn: $sceneReading)
+                    .onChange(of: sceneReading) { _, on in
+                        Log.info("[UNDERSTAND] debug: scene reading " + (on ? "on" : "off (build 63 picker only)"))
+                    }
+            } footer: {
+                Text("Off = build 63: no Gemini, no Apple scene reader; the old on-device picker with the picture, as before. Takes effect at the next look.")
             }
 
             Section {

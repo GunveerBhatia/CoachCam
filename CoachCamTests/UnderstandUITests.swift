@@ -27,11 +27,16 @@ final class UnderstandUITests: XCTestCase {
         XCTAssertEqual(UnderstandText.modelLine(.apple, hasKey: false), SceneModel.apple.detail)
     }
 
-    func testNoticeOnlyForGeminiBeforeTheQuestionIsAnswered() {
-        XCTAssertTrue(UnderstandText.needsNotice(.flashLite, consent: nil))
-        XCTAssertFalse(UnderstandText.needsNotice(.flashLite, consent: true))
-        XCTAssertFalse(UnderstandText.needsNotice(.flashLite, consent: false))
-        XCTAssertFalse(UnderstandText.needsNotice(.apple, consent: nil))
+    func testNoticeOnlyForGeminiWithAKeyBeforeTheQuestionIsAnswered() {
+        XCTAssertTrue(UnderstandText.needsNotice(.flashLite, consent: nil, hasKey: true))
+        XCTAssertFalse(UnderstandText.needsNotice(.flashLite, consent: nil, hasKey: false), "no key: Gemini is skipped, no notice")
+        XCTAssertFalse(UnderstandText.needsNotice(.flashLite, consent: true, hasKey: true))
+        XCTAssertFalse(UnderstandText.needsNotice(.flashLite, consent: false, hasKey: true))
+        XCTAssertFalse(UnderstandText.needsNotice(.apple, consent: nil, hasKey: true))
+        // Settings asks right after a key is saved unless sending is already allowed.
+        XCTAssertTrue(UnderstandText.noticeAfterKeySave(consent: nil))
+        XCTAssertTrue(UnderstandText.noticeAfterKeySave(consent: false))
+        XCTAssertFalse(UnderstandText.noticeAfterKeySave(consent: true))
         XCTAssertEqual(UnderstandText.modelAfterNotice(.flash, allowed: true), .flash)
         XCTAssertEqual(UnderstandText.modelAfterNotice(.flash, allowed: false), .apple)
     }

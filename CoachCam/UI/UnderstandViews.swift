@@ -27,10 +27,15 @@ enum UnderstandText {
         model.isOnline && !hasKey ? noKeyLine : model.detail
     }
 
-    /// Choosing this model must first show the one-time notice.
-    static func needsNotice(_ model: SceneModel, consent: Bool?) -> Bool {
-        model.isOnline && consent == nil
+    /// Choosing this model in Shot ideas shows the notice first: a Gemini model, a saved key,
+    /// and the question not answered yet. Without a key Gemini is simply skipped (no notice).
+    /// Never shown over the camera.
+    static func needsNotice(_ model: SceneModel, consent: Bool?, hasKey: Bool) -> Bool {
+        model.isOnline && consent == nil && hasKey
     }
+
+    /// Settings, right after a key is saved: ask unless sending is already allowed.
+    static func noticeAfterKeySave(consent: Bool?) -> Bool { consent != true }
 
     /// The model after the notice: Allow keeps the Gemini choice; Keep on this phone → Apple.
     static func modelAfterNotice(_ chosen: SceneModel, allowed: Bool) -> SceneModel {
@@ -159,7 +164,7 @@ extension View {
 // MARK: - Options: "Shot ideas" model list
 
 /// One row "Shot ideas: <model>" that opens the model list in place. Choosing a Gemini model
-/// before the notice was answered shows the notice first.
+/// with a saved key before the notice was answered shows the notice first.
 struct ShotIdeasPicker: View {
     @State private var model = UnderstandSettings.model
     @State private var hasKey = false
@@ -216,7 +221,7 @@ struct ShotIdeasPicker: View {
     private func modelRow(_ m: SceneModel) -> some View {
         Button {
             softClick()
-            if UnderstandText.needsNotice(m, consent: UnderstandSettings.consent) {
+            if UnderstandText.needsNotice(m, consent: UnderstandSettings.consent, hasKey: hasKey) {
                 pending = m
                 showNotice = true
             } else {
@@ -248,7 +253,7 @@ struct ShotIdeasPicker: View {
     private func choose(_ m: SceneModel) {
         pending = nil
         model = m
-        UnderstandSettings.model = m
+        UnderstandSettings.choose(m)
         Log.info("[UNDERSTAND] shot ideas model: \(m.rawValue)")
     }
 }
@@ -270,6 +275,14 @@ struct CompareView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    if let still {
+                        // What was sent: the still itself, small.
+                        Image(still, scale: 1, orientation: .up, label: Text("The camera view that was sent"))
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxHeight: 120)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
                     if still == nil {
                         Text(UnderstandText.noStill)
                             .foregroundStyle(Theme.dim)
@@ -420,6 +433,7 @@ struct GeminiSettingsSection: View {
                 }
                 .geminiNoticeSheet(isPresented: $askConsent, onAllow: {
                     UnderstandSettings.consent = true
+                    consentOn = true
                     Log.info("[UNDERSTAND] send to Google: on")
                 }, onKeepApple: {
                     consentOn = false
@@ -467,6 +481,8 @@ struct GeminiSettingsSection: View {
         }
         masked = KeyStore.masked(key)
         check = .checking
+        // Right after saving a key: the notice (here in Settings, never over the camera).
+        if UnderstandText.noticeAfterKeySave(consent: UnderstandSettings.consent) { askConsent = true }
         Task {
             let failure = await GeminiClient().testKey(key)
             // Only the outcome is logged, never the key.
