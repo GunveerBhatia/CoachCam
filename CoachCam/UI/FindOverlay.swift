@@ -46,6 +46,7 @@ struct FindOverlay: View {
             }
             .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.78), value: find.options.map(\.id))
             .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.62), value: find.aim?.ready)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: find.label)
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
@@ -68,10 +69,13 @@ struct FindOverlay: View {
                 .position(x: r.midX, y: r.midY)
                 .transition(.scale(scale: 1.12).combined(with: .opacity))
                 .id("best-\(best.id)")
+            // The scene's caption ("Woman reading menu") when a reading has one; never invented.
             if let label = find.label {
                 Text(label)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .background(.black.opacity(0.55), in: Capsule())
                     .position(x: r.midX, y: max(14, r.minY - 16))

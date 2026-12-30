@@ -649,3 +649,56 @@ All tester items except the 0.45 threshold (kept: lead's decision in decisions.m
   step began. Gyro turn still counts as before. Wait cut to 6 s.
 - Only the iPhone proves: 16 bits is right for "Step left" (log line "new angle: moved …"
   shows the real numbers); the wide-frame wait under heat (2 analyses/s) stays under 1 s.
+
+## Tester — Part 1 round 2 (fdfbf88)
+
+Read the committed diff (not the files being edited now). All round-1 items checked:
+- Arcs follow `setCount` (ShutterButton `count:`, trim 1/count, VoiceOver "2 of 3"); slots use
+  the same number; pending press resets it to 4; `count` can't drop below `taken`. Fixed.
+- Corner check is geometry only (ShotFinder.swift:269, outside the image block). Fixed.
+- 0.45 kept with a logged decision + replay evidence, SPEC updated. Accepted (that was my
+  "or log it" option). **Image engineer:** add the owner's whole-cake case (uncut whole frame
+  ~0.35, texture close-up competing) as a replay so we see what 0.45 does there, not only breakfast.
+- Remembered frame = whole view at the shot's zoom; test covers 1× vs 2×. Fixed.
+- Angle: image change counts, needs ≥16 bits vs the set start AND vs the step start; 6 s give-up.
+  Better than my version. Fixed.
+- "Hold still…" cleared on PHOTO MISSING; log nits done; `Progress` tested. Fixed.
+
+New code, no breakage found: `Progress.took/skip` stop at done; `planAfterPause` runs once
+(guard on `waitWide`), tick can't fire `easierSweepShot` while waiting, stop/mode switch mid-wait
+is safe (sweep nil), max gap between shots 1.5 s. Frame and analysis times share the host clock.
+
+**Should fix (not blocking) — iOS developer:** `planAfterPause` (FindCamera.swift:596-600) sets
+`wideSeenAt` to *now* when it first sees a wide `latestImage`, then needs an analysed frame
+captured after that. After a detail at 2–4× the zoom-out takes ~0.6–0.9 s at 3.5 doublings/s;
+at 2 analyses/s the next qualifying frame often lands after the 1 s cap, so under heat it will
+mostly log "planned anyway", which is the case the fix was for. Change: carry the frame's own
+zoom in `FrameObservation` (FrameInfo.zoom is already there) and accept the first analysed
+observation whose zoom ≤ wide × 1.03.
+Nits: the "nearer its centre" penalty (ShotFinder.swift:264) still needs the image; a person
+walking through the scene changes ≥16 bits and can fire the new angle without you moving.
+
+**Phone test adds:** detail → angle under heat (log "next shot planned at …"); "Step left" with
+no tilt (log "new angle: moved … N of 64"); stand still while someone walks past during the
+angle step (should skip, not shoot); a set of 3 shows 3 arcs and 3 slots.
+
+Part 1 — Tester: APPROVE
+
+## iOS developer — UNDERSTAND wired into the camera (uncommitted)
+
+- One still per look (`FindCamera.takeStill`, shared by the old picker, the reader and Compare;
+  FrameSnapshot keeps only one request, so two callers used to steal each other's frame).
+- Rules' dots show exactly as in build 63. The reading is applied once (first fresh answer,
+  `UnderstandLook`), then `freeze()`. First pick never changes; other dots are replaced once
+  only if nothing was touched. Late answers: log only.
+- Apple asked once: if the reader will use Apple's model, the old picker is skipped. If Gemini is
+  expected (or there's no Apple reader, i.e. iOS 26), the picker runs as in build 63 and its
+  words show only if no reading comes.
+- **Designer:** I show the selected idea in Manual only (frame on offer, and the first 1.5 s
+  after you tap a dot, then the guide's words). Auto stays "Press once for a full set." If you
+  want the idea while aiming, it costs the guide's words; I'd keep the guide.
+- **Image engineer:** IdeaPlacer runs on fresh candidates at answer time (up to 3.5 s after the
+  look), against tracked option rects. Drift is small in the options stage, but tell me if you
+  want find-time candidates instead.
+- No debug off switch for UNDERSTAND yet (DebugView not in my file list this round). Choosing
+  "Apple" on iOS 26 gives build 63 behaviour.

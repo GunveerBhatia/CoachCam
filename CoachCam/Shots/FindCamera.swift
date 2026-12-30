@@ -44,6 +44,11 @@ final class FindCamera: ObservableObject {
     /// Counts Ready moments (for the corner-mark animation).
     @Published private(set) var readyCount = 0
     @Published private(set) var debugLines: [String] = []
+    /// A message from UNDERSTAND (bad key, quota…) is in the tip line now (shown even with
+    /// coaching off, for a few seconds).
+    @Published private(set) var showingNotice = false
+    /// Goes up when the one-time Gemini notice should be shown (ShootScreen presents it).
+    @Published private(set) var geminiNoticeRequest = 0
 
     /// Auto (one press takes a set) or Manual (you press for each photo; never shoots by itself).
     var autoMode = true {
@@ -138,6 +143,12 @@ final class FindCamera: ObservableObject {
     let places: PlaceTracker
     /// A colour picture of the view for the on-device model (only when asked).
     let snapshot = FrameSnapshot()
+    /// UNDERSTAND: reads the scene once per look (Gemini → Apple → rules). Compare uses the
+    /// same instance.
+    let understanding: SceneUnderstanding
+    /// The newest colour still of the view (the last look, or the options drawer opening), for
+    /// Compare. Kept in memory only; never logged or saved.
+    private(set) var latestStill: CGImage?
     private(set) var picker: ShotPicker
     private weak var camera: CameraService?
 
@@ -177,8 +188,9 @@ final class FindCamera: ObservableObject {
     /// …for this long, before it looks.
     static let steadyFor = 0.35
 
-    init(picker: ShotPicker? = nil) {
+    init(picker: ShotPicker? = nil, understanding: SceneUnderstanding? = nil) {
         places = PlaceTracker(motion: motion)
+        self.understanding = understanding ?? SceneUnderstanding()
         let onDevice = OnDeviceShotPicker()
         self.picker = picker ?? (onDevice.isAvailable ? onDevice : RuleShotPicker())
         analyzer.onObservation = { [weak self] observation, ms in
@@ -212,6 +224,10 @@ final class FindCamera: ObservableObject {
         goWide(smooth: false)
         let note = (picker as? OnDeviceShotPicker)?.availabilityNote ?? OnDeviceShotPicker().availabilityNote
         ShotLog.add(.see, "Find the shot started · labels: \(picker.name) (on-device model \(note))")
+        // Which reader will be tried (never the key itself, only whether one is saved).
+        let model = UnderstandSettings.model
+        let consent = UnderstandSettings.consent.map { $0 ? "yes" : "no" } ?? "not asked"
+        ShotLog.add(.understand, "Shot ideas: \(model.rawValue) · send to Google: \(consent) · key \(KeyStore.load() != nil ? "saved" : "none") · Apple's reader \(AppleSceneReader().isAvailable ? "here" : "not on this iPhone")")
         showTip()
     }
 
@@ -232,6 +248,10 @@ final class FindCamera: ObservableObject {
         stabilizer = SubjectStabilizer()
         steadySince = nil
         look.reset()
+        cancelUnderstanding()
+        stillWaiters = []
+        notice = nil
+        showingNotice = false
         setPending = false
         chosen = nil
         stage = .looking
@@ -671,6 +691,8 @@ final class FindCamera: ObservableObject {
         finding = false
         pendingOptions = []
         target = o
+        // Its idea's name and tip first, then the guide's words (Manual, coaching on).
+        aimIdeaUntil = ideaByID[o.id] != nil ? CACurrentMediaTime() + UnderstandWiring.aimIdeaSeconds : 0
         guide = AimGuide(lens: o.lens)
         aimStartTurn = (motion.snapshot.turnX, motion.snapshot.turnY)
         let n = times.picked(at: time, how: how)
@@ -850,10 +872,25 @@ final class FindCamera: ObservableObject {
         ShotLog.add(.choose, "FIND #\(token): \(all.count) frames scored, best \(fresh.count) (why each won:)")
         for line in pendingNotes { ShotLog.add(.choose, "  " + line) }
         showTip()
-        if picker.isAvailable, !(picker is RuleShotPicker) {
-            askPicker(token: token)
-        } else if case .show(let t) = look.ready(token: token) {
-            show(token: t, time: time, why: "rules")
+
+        // UNDERSTAND, beside the rules (never in their way): ONE still → SceneUnderstanding.
+        // Apple's on-device model is asked once per still: when the reader will use it, the old
+        // picker isn't asked; otherwise (Gemini expected, or no Apple reader) the picker runs
+        // as in build 63 and its words count only if no reading comes.
+        let plan = understandPlan()
+        beginUnderstanding(token: token, plan: plan)
+        askGeminiNoticeIfNeeded(plan.model)
+        let usePicker = picker.isAvailable && !(picker is RuleShotPicker) && !plan.appleReads
+        let started = CACurrentMediaTime()
+        if usePicker { pickerStarted = started }
+        takeStill { [weak self] view in
+            guard let self else { return }
+            let snapMs = (CACurrentMediaTime() - started) * 1000
+            if usePicker, self.look.findingToken == token { self.askPicker(token: token, view: view, snapshotMs: snapMs) }
+            self.understand(view, token: token, plan: plan)
+        }
+        if !usePicker, case .show(let t) = look.ready(token: token) {
+            show(token: t, time: time, why: plan.appleReads ? "rules (Apple's model reads the scene instead of picking)" : "rules")
         }
     }
 
@@ -873,6 +910,8 @@ final class FindCamera: ObservableObject {
                            token, after.map { String(format: "%.1f s after holding still · ", $0) } ?? "", options.count,
                            options[0].kind.rawValue, lensText(options[0].lens), options[0].score, why))
         pendingOptions = []
+        // A reading that came before the frames were shown (fast Gemini): place it now.
+        if let r = reading, understandLook.token == token { applyIdeas(r, token: token) }
         if setPending { startSweep(time: CACurrentMediaTime()) }
         showTip()
     }
@@ -886,6 +925,7 @@ final class FindCamera: ObservableObject {
         pendingOptions = []
         board.clear()
         options = []
+        cancelUnderstanding()
         label = nil
         modelTip = nil
         shownTurn = nil
@@ -898,25 +938,22 @@ final class FindCamera: ObservableObject {
     /// Asks the on-device model which frame a person would want to post, with the real view
     /// and the frames numbered on it. Its answer only counts if it comes before the result is
     /// shown (about a second); later answers are logged and dropped.
-    private func askPicker(token: Int) {
-        pickerStarted = CACurrentMediaTime()
+    /// (The still comes from `takeStill`, shared with UNDERSTAND: one still per look.)
+    private func askPicker(token: Int, view: CGImage?, snapshotMs snapMs: Double) {
         let frames = pendingOptions.map(\.rect)
         let base = PickerFacts(options: pendingOptions, sceneLabels: lastSceneLabels, image: nil)
         let picker = picker
-        snapshot.request { [weak self] view in
-            guard let self, self.look.findingToken == token else { return }
-            let snapMs = (CACurrentMediaTime() - self.pickerStarted) * 1000
-            Task.detached(priority: .userInitiated) { [weak self] in
-                var facts = base
-                facts.image = view.flatMap { ModelSketch.numbered($0, frames: frames) }
-                let askedAt = CACurrentMediaTime()
-                let answer = await picker.answer(facts)
-                let modelS = CACurrentMediaTime() - askedAt
-                let sawImage = facts.image != nil, usedImage = picker.lastUsedImage
-                await MainActor.run {
-                    self?.received(answer, token: token, modelSeconds: modelS, snapshotMs: snapMs, sawImage: sawImage,
-                                   usedImage: usedImage)
-                }
+        usedPicker = true
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var facts = base
+            facts.image = view.flatMap { ModelSketch.numbered($0, frames: frames) }
+            let askedAt = CACurrentMediaTime()
+            let answer = await picker.answer(facts)
+            let modelS = CACurrentMediaTime() - askedAt
+            let sawImage = facts.image != nil, usedImage = picker.lastUsedImage
+            await MainActor.run {
+                self?.received(answer, token: token, modelSeconds: modelS, snapshotMs: snapMs, sawImage: sawImage,
+                               usedImage: usedImage)
             }
         }
     }
@@ -954,8 +991,10 @@ final class FindCamera: ObservableObject {
             }
             return
         }
-        label = answer.label
-        modelTip = answer.tip
+        // Shown only if no scene reading takes over (UnderstandWiring.pill / pickerTip).
+        pickerLabel = answer.label
+        pickerTip = answer.tip
+        refreshWords()
         if case .show(let t) = look.ready(token: token) {
             show(token: t, time: CACurrentMediaTime(), why: verdict == "USED model's pick" ? "the on-device model" : "rules (model agreed)")
         }
@@ -963,27 +1002,241 @@ final class FindCamera: ObservableObject {
 
     private var modelTip: String?
 
+    // MARK: - Understand
+
+    /// What this look's reading will try, decided at the still moment.
+    private struct UnderstandPlan {
+        var model: SceneModel
+        var consent: Bool
+        var key: String?
+        /// Gemini is expected to answer (online model, consent, key, network).
+        var gemini: Bool
+        /// Apple's reader will be asked first-hand (no Gemini expected, Apple's model here).
+        var appleReads: Bool
+    }
+
+    private var understandLook = UnderstandLook()
+    /// The reading in charge of this look (the first fresh one), nil = rules.
+    private var reading: SceneReading?
+    /// Ideas on the options (and the target picked from them), by option id.
+    private var ideaByID: [Int: SceneReading.Idea] = [:]
+    /// The old on-device picker's words, shown only when no reading takes over.
+    private var pickerLabel: String?
+    private var pickerTip: String?
+    /// Hold the picker's words back until the reading is in (Gemini expected).
+    private var holdPickerWords = false
+    private var usedPicker = false
+    private var notice: (text: String, until: Double)?
+    private var aimIdeaUntil = 0.0
+    private var geminiNoticeAsked = false
+    private var stillWaiters: [(CGImage?) -> Void] = []
+    private var stillAskedAt = 0.0
+
+    private func understandPlan() -> UnderstandPlan {
+        let model = UnderstandSettings.model
+        let consent = UnderstandSettings.consent == true
+        // Only read from the Keychain when it could be used; the key is never logged.
+        let key = model.isOnline && consent ? KeyStore.load() : nil
+        let gemini = model.isOnline && consent && key != nil && NetworkWatch.shared.isOnline
+        let appleReads = !gemini && AppleSceneReader().isAvailable
+        return UnderstandPlan(model: model, consent: consent, key: key, gemini: gemini, appleReads: appleReads)
+    }
+
+    /// A new look: everything from the last one is stale.
+    private func beginUnderstanding(token: Int, plan: UnderstandPlan) {
+        understanding.reset()
+        understandLook.begin(token: token, time: CACurrentMediaTime())
+        reading = nil
+        ideaByID = [:]
+        pickerLabel = nil
+        pickerTip = nil
+        usedPicker = false
+        holdPickerWords = plan.gemini
+        // "Finding your shot…" only if nothing has come after half a second.
+        DispatchQueue.main.asyncAfter(deadline: .now() + UnderstandLook.findingAfter + 0.02) { [weak self] in
+            self?.showTip()
+        }
+    }
+
+    /// Look again, a pick that ended, the camera stopping: answers on their way are dropped.
+    private func cancelUnderstanding() {
+        understanding.reset()
+        understandLook.cancel()
+        reading = nil
+        ideaByID = [:]
+        pickerLabel = nil
+        pickerTip = nil
+        holdPickerWords = false
+        aimIdeaUntil = 0
+    }
+
+    /// One camera still for everyone who asks now (FrameSnapshot keeps only one request, so
+    /// the picker, UNDERSTAND and Compare share it). Asks again if the last ask got no frame
+    /// within a second (camera paused).
+    private func takeStill(_ done: @escaping (CGImage?) -> Void) {
+        let now = CACurrentMediaTime()
+        let waiting = !stillWaiters.isEmpty && now - stillAskedAt < 1
+        stillWaiters.append(done)
+        guard !waiting else { return }
+        stillAskedAt = now
+        snapshot.request { [weak self] image in
+            guard let self else { return }
+            if let image { self.latestStill = image }
+            let waiters = self.stillWaiters
+            self.stillWaiters = []
+            for w in waiters { w(image) }
+        }
+    }
+
+    /// The options drawer opened: a fresh still for Compare (taken from the next frame).
+    func refreshStill() {
+        guard running else { return }
+        takeStill { _ in }
+    }
+
+    /// Reads the still off the main path; the answer comes back in `understood`.
+    private func understand(_ view: CGImage?, token: Int, plan: UnderstandPlan) {
+        guard understandLook.token == token, !understandLook.answered else { return }
+        guard let view else {
+            understandLook.markAnswered()
+            understanding.freeze()
+            ShotLog.add(.understand, "READ #\(token): no still from the camera · rules only")
+            refreshWords()
+            showTip()
+            return
+        }
+        let understanding = understanding
+        Task { @MainActor [weak self] in
+            let outcome = await understanding.read(still: view, model: plan.model, consentGiven: plan.consent, key: plan.key)
+            self?.understood(outcome, token: token, plan: plan)
+        }
+    }
+
+    /// The first fresh answer for this look is applied once, then frozen. Anything else is
+    /// only logged.
+    private func understood(_ outcome: SceneUnderstanding.Outcome, token: Int, plan: UnderstandPlan) {
+        let source = outcome.source?.rawValue ?? "rules"
+        let caption = outcome.reading?.caption.map { "\"\($0)\"" } ?? "no caption"
+        guard understandLook.accepts(token: token, fresh: outcome.fresh) else {
+            ShotLog.add(.understand, "READ #\(token): late \(source) answer after \(outcome.ms) ms, not shown (\(caption))")
+            return
+        }
+        understandLook.markAnswered()
+        understanding.freeze()
+        if let message = outcome.userMessage { showNotice(message) }
+        let gemini = outcome.geminiFailure.map { " · gemini not used: \($0)" } ?? ""
+        if let r = outcome.reading {
+            reading = r
+            let ideas = r.ideas.map { "\($0.name) (\($0.distance.rawValue), \($0.height.rawValue))" }.joined(separator: ", ")
+            ShotLog.add(.understand, "READ #\(token): \(source) in \(outcome.ms) ms · \(caption) · ideas: \(ideas)\(gemini)")
+            if usedPicker, r.source == .apple {
+                ShotLog.add(.understand, "  (Apple's model was asked twice: the picker, then the reader after Gemini failed)")
+            }
+            // Frames not shown yet (the picker's second): `show` places it.
+            if !options.isEmpty { applyIdeas(r, token: token) }
+        } else {
+            let words = pickerLabel != nil || pickerTip != nil ? " · on-device picker's words kept" : ""
+            ShotLog.add(.understand, "READ #\(token): rules only (\(outcome.ms) ms)\(gemini)\(words)")
+        }
+        refreshWords()
+        showTip()
+    }
+
+    /// CHOOSE: the reading's ideas on real frames. The first pick never changes; the other dots
+    /// may be replaced once, only if nothing was touched yet.
+    private func applyIdeas(_ r: SceneReading, token: Int) {
+        guard let camera, !options.isEmpty else { return }
+        guard target == nil, sweep == nil else {
+            ShotLog.add(.understand, "PLACE #\(token): a shot was already picked; ideas not placed")
+            return
+        }
+        let input = finderInput(zoom: camera.zoom)
+        let plan = IdeaPlacer.plan(r, candidates: ShotFinder.candidates(input), input: input, firstPick: options.first)
+        let untouched = chosen == nil && !setPending && stage == .options
+        let result = UnderstandWiring.attach(plan, reading: r, to: options, mayReplace: untouched)
+        if result.replaced {
+            board.offer(result.options)
+            options = board.options
+            places.hold(options.map { (id: $0.id, rect: $0.rect, lens: $0.lens) })
+        }
+        ideaByID = [:]
+        for (i, idea) in result.ideas where i < options.count { ideaByID[options[i].id] = idea }
+        let dropped = result.dropped.isEmpty ? "" : " · dropped: " + result.dropped.joined(separator: ", ")
+        ShotLog.add(.understand, "PLACE #\(token): \(plan.placed.count) of \(r.ideas.count) ideas on real frames, \(ideaByID.count) on screen\(result.replaced ? " · other dots replaced once" : "")\(dropped)")
+        for (i, o) in options.enumerated() {
+            guard let idea = ideaByID[o.id] else { continue }
+            ShotLog.add(.choose, "IDEA \"\(idea.name)\" → \(i == 0 ? "first pick" : "dot \(i)") #\(o.id): \(o.kind.rawValue) \(lensText(o.lens)) (\(idea.distance.rawValue))")
+        }
+    }
+
+    /// The pill and the picker's tip follow the reading (UnderstandWiring).
+    private func refreshWords() {
+        let answered = understandLook.answered
+        let newLabel = UnderstandWiring.pill(reading: reading, answered: answered, holdPicker: holdPickerWords,
+                                             pickerLabel: pickerLabel)
+        if newLabel != label { label = newLabel }
+        modelTip = UnderstandWiring.pickerTip(reading: reading, answered: answered, holdPicker: holdPickerWords,
+                                              tip: pickerTip)
+    }
+
+    private func showNotice(_ text: String) {
+        notice = (text, CACurrentMediaTime() + UnderstandWiring.noticeSeconds)
+        ShotLog.add(.understand, "Told the user: \(text)")
+        showTip()
+        DispatchQueue.main.asyncAfter(deadline: .now() + UnderstandWiring.noticeSeconds + 0.05) { [weak self] in
+            guard let self, let n = self.notice, CACurrentMediaTime() >= n.until else { return }
+            self.notice = nil
+            self.showTip()
+        }
+    }
+
+    /// Before the first online scan, once per session: ShootScreen shows the Gemini notice
+    /// (not over a running set). Until it's answered, Apple's model is used.
+    private func askGeminiNoticeIfNeeded(_ model: SceneModel) {
+        guard !geminiNoticeAsked, UnderstandText.needsNotice(model, consent: UnderstandSettings.consent),
+              sweep == nil, !setPending else { return }
+        geminiNoticeRequest += 1
+    }
+
+    /// ShootScreen put the notice up (swiping it away answers nothing; not asked again this session).
+    func geminiNoticeShown() {
+        geminiNoticeAsked = true
+        ShotLog.add(.understand, "Gemini notice shown")
+    }
+
     private func showTip() {
         let text: String
+        var noticeOn = false
         let now = CACurrentMediaTime()
         if setPending {
             text = "Hold still. It starts by itself."
         } else if let s = sweep, !s.plan.done, s.wholeView || now < s.wordsUntil || aim == nil {
             text = s.cue
+        } else if let message = UnderstandWiring.notice(notice, now: now) {
+            // Bad key, no key, quota…: once, a few seconds, then the normal tip.
+            text = message
+            noticeOn = true
         } else if let aim {
-            text = aim.cue == .ready ? (sweep != nil ? "Ready. Hold still." : "Ready. Press the button.") : aim.cue.rawValue
+            if aim.cue != .ready, sweep == nil, !autoMode, coaching, now < aimIdeaUntil,
+               let id = target?.id, let idea = ideaByID[id] {
+                text = UnderstandWiring.ideaText(idea)
+            } else {
+                text = aim.cue == .ready ? (sweep != nil ? "Ready. Hold still." : "Ready. Press the button.") : aim.cue.rawValue
+            }
         } else if finding {
-            text = "Finding your shot…"
+            text = UnderstandWiring.findingText
         } else if !options.isEmpty {
-            let hint = Self.optionsHint(auto: autoMode)
-            // Auto always says to press; the model's tip is for Manual.
-            text = coaching && !autoMode ? (modelTip ?? hint) : hint
+            // Auto always says to press; the selected frame's idea (or the picker's tip) is for Manual.
+            text = UnderstandWiring.offerTip(auto: autoMode, coaching: coaching,
+                                             selectedIdea: options.first.flatMap { ideaByID[$0.id] },
+                                             waiting: understandLook.waiting(now: now), pickerTip: modelTip)
         } else if let since = noOptionsSince, CACurrentMediaTime() - since > 1.5 {
             text = "Tap what you want to shoot"
         } else {
             text = "Hold still…"
         }
         if text != tip { tip = text }
+        if noticeOn != showingNotice { showingNotice = noticeOn }
     }
 
     /// The tip line when shots are on offer (chosen or not, Auto says the same thing).
