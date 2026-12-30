@@ -104,3 +104,11 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
   (was 15) so a turn to the next thing gets a fresh reading; key footer made honest. Kept the
   ban on "view/shot/area" in captions for now (loses "Sea view at dusk"; tester agrees).
   Open: Compare isn't counted in the call budget (one call per Gemini model per tap).
+- v5 real detection (build 71, Mac Vision): first picks = build 63 on 34/34. Reviewers: Everyday
+  user 26 yes / 8 no, Photographer 24 / 10. Lead applied photographer rules 1, 2, 4, 5 (no tight
+  close-up or light first; whole view always offered and kept as a last way out; weak saliency
+  boxes never anchor a pick; small figures in a landscape → the place). Rule 3 (rank wide by raw
+  score) and the "splits the group" rule were tried and dropped: they changed elderly, market and
+  messy_office for the worse. Local replay on the build-71 detections: 6 first picks change
+  (beach, bed, breakfast, desk, livingroom, messyroom), all from "no" to the reviewers' choice.
+  Still "no" in both builds: bench, family, man, messy_cake_cut (CI to confirm).

@@ -368,7 +368,12 @@ enum ShotFinder {
         if lens > 1.99, let main, main.box.height < 0.15 { penalty += 0.1; notes.append("small and soft") }
         // Never the ultra-wide for a close face.
         // (Unless it's too close for anything else: a baby filling the view, two people at a table.)
-        if lens < 0.99, !bigFaces(input).isEmpty, facesFitAt1x(input) { return nil }
+        // (Kept as a last way out, never first: with every closer frame ruled out the view itself
+        // is still a photo — real detection: a man cutting a cake, his face at the top edge.)
+        if lens < 0.99, !bigFaces(input).isEmpty, facesFitAt1x(input) {
+            guard widest else { return nil }
+            penalty += 0.3; notes.append("faces fit closer")
+        }
         // Two people close to the camera: leaving one out isn't a photo of them.
         let inFrame = bigFaces(input).filter { inside($0, frame) }
         if let f = inFrame.first, bigFaces(input).contains(where: { o in
@@ -641,9 +646,19 @@ enum ShotFinder {
                 - (viewMain != nil && o.subjectID != viewMain && !isWholeView(o) ? mainMargin : 0)
         }
         // A wide place with only small figures in it (a beach full of kites): the place is the photo.
+        // (Real detection boxes people bent over a kite at a quarter of the view's height.)
         let smallFigures = input.map { i in
-            i.landscape > 0 && i.subjects.filter { !$0.isScene }.allSatisfy { $0.box.height < 0.15 }
+            i.landscape > 0 && i.subjects.filter { !$0.isScene && !($0.kind == .object && $0.confidence < 0.5) }.allSatisfy { $0.box.height < 0.15 || ($0.kind == .person && $0.box.height < 0.3 && $0.box.area < 0.06) }
         } ?? false
+        // Real detection's "stands out" boxes are often a part of a thing (a knee, the corner of a
+        // plate) or the whole view: a frame built on one isn't about anything nameable.
+        func weakSubject(_ o: ShotOption) -> Bool {
+            guard !isWholeView(o), o.kind != .wide, let i = input,
+                  let s = i.subjects.first(where: { $0.id == o.subjectID }), s.kind == .object else { return false }
+            let b = s.box
+            let edges = [b.minX < 0.01, b.minY < 0.01, b.maxX > 0.99, b.maxY > 0.99].filter { $0 }.count
+            return s.confidence < 0.5 || edges >= 2 || (b.width >= 0.9 && b.height >= 0.9)
+        }
         // A close-up of a plate or a cake is a real photo; of a dog or a bed it's a fragment.
         func closeMargin(_ o: ShotOption) -> Double {
             guard let s = input?.subjects.first(where: { $0.id == o.subjectID }) else { return closeUpMarginBig }
@@ -652,9 +667,14 @@ enum ShotFinder {
             return s.kind == .object && (o.texture >= 22 || s.box.area >= 0.6) ? Self.closeUpMargin : closeUpMarginBig
         }
         var notLight = all.filter { $0.kind != .light }
+        // Never first: a frame about a weak box, or a tight close-up (above 1×). The whole
+        // subject or the place comes first; close-ups are other options.
+        // (Real detection: a box that fills the view is the view, not a thing — a bed, a sofa.)
+        let firm = notLight.filter { !weakSubject($0) && !($0.kind == .detail && $0.lens > 1.01) }
+        if firm.contains(where: { $0.score >= 0.3 }) { notLight = firm }
         let withThem = notLight.filter { $0.subjectID.map(closePeople.contains) ?? false }
         if !withThem.isEmpty { notLight = withThem }
-        let clean = notLight.filter { !$0.notes.contains("cuts ") && !isOffMiddle($0) }
+        let clean = notLight.filter { !$0.notes.contains("cuts ") && !isOffMiddle($0) && !$0.notes.contains("faces fit closer") }
         var pool = !clean.isEmpty ? clean : (!notLight.isEmpty ? notLight : all)
         // A detail is never first while a frame with the whole main subject in it is good enough
         // (unless that subject already fills most of the view: then a close-up is the photo).
@@ -668,8 +688,10 @@ enum ShotFinder {
         }
         guard let top = pool.max(by: { firstScore($0) < firstScore($1) }), top.score >= 0.3 else { return [] }
         var picked = [top]
-        // A close-up off its subject's middle (a corner of it) is never on offer.
-        var rest = all.filter { $0 != top && !isOffMiddle($0) }
+        // A close-up off its subject's middle (a corner of it) is never on offer; nor a frame about
+        // a weak box; a bright patch only when there's nothing else.
+        var rest = all.filter { $0 != top && !isOffMiddle($0) && !(weakSubject($0) && $0.lens > 0.71) }
+        if rest.contains(where: { $0.kind != .light && $0.score >= 0.3 }) { rest.removeAll { $0.kind == .light } }
         // A strong close-up is always on offer as another option.
         if let close = rest.filter({ $0.kind == .detail && $0.score >= max(0.45, top.score * 0.6) && !same($0, top) })
             .max(by: { $0.score < $1.score }) {
@@ -685,6 +707,12 @@ enum ShotFinder {
             guard let next = ranked?.0 else { break }
             picked.append(next)
             rest.removeAll { $0 == next }
+        }
+        // Always a way out: the whole view is one of the options.
+        if !picked.contains(where: isWholeView), let wide = all.filter(isWholeView).max(by: { $0.score < $1.score }),
+           wide.score >= 0.3 {
+            if picked.count >= count { picked.removeLast() }
+            picked.append(wide)
         }
         return picked
     }

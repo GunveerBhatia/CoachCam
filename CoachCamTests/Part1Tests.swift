@@ -188,7 +188,7 @@ final class Part1MiddleTests: XCTestCase {
     }
 
     /// A detail is never first while an uncut frame with the whole main subject scores ≥ 0.45, unless
-    /// the subject already fills more than 80% of the view.
+    /// the box already covers the view (then the whole view comes first).
     func testADetailIsNeverFirstWhileTheWholeSubjectIsGood() {
         let box = CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.5)
         let input = ShotFinder.Input(subjects: [StableSubject(id: 1, kind: .object, box: box, confidence: 1, eyesOpen: nil, speed: 0)],
@@ -197,12 +197,13 @@ final class Part1MiddleTests: XCTestCase {
         let all = o(.subject, CGRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6), lens: 0.8, score: 0.5)
         XCTAssertEqual(ShotFinder.choose([detail, all], input: input).first?.kind, .subject)
 
-        // The cake fills the view: the close-up may come first.
+        // A box that fills the view (real detection: a bed, a sofa) is the view: the whole view
+        // comes first and the close-up is another option.
         let big = CGRect(x: 0.02, y: 0.02, width: 0.96, height: 0.94)
         let filled = ShotFinder.Input(subjects: [StableSubject(id: 1, kind: .object, box: big, confidence: 1, eyesOpen: nil, speed: 0)],
                                       zoom: 0.5, lenses: [0.5, 1, 2, 4])
         let wide = o(.wide, CGRect(x: 0, y: 0, width: 1, height: 1), lens: 0.5, score: 0.4)
-        XCTAssertEqual(ShotFinder.choose([detail, wide], input: filled).first?.kind, .detail)
+        XCTAssertEqual(ShotFinder.choose([detail, wide], input: filled).first?.kind, .wide)
     }
 }
 
