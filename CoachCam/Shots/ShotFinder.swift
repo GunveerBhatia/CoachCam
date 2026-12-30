@@ -260,14 +260,15 @@ enum ShotFinder {
                 texture = d
                 if d < 6 { penalty += 0.2; notes.append("no texture") }
                 else { score0 += min(0.12, max(0, (d - 10) / 25 * 0.12)); notes.append(String(format: "texture %.0f", d)) }
-                // Only a close-up of its heart (the cake, not the topper beside it) can come first:
-                // the subject's centre sits in the frame's central half (never a corner close-up).
-                if !onItsMiddle(frame, subject: main.box) {
-                    notes.append("off its middle")
-                }
                 // (And the nearer its centre, the better.)
                 let gap = Double(hypot(frame.midX - main.box.midX, frame.midY - main.box.midY))
                 penalty += 0.1 * min(1, gap / max(Double(hypot(main.box.width, main.box.height)) / 2, 0.01))
+            }
+            // Only a close-up of its heart (the cake, not the topper beside it) can come first:
+            // the subject's centre sits in the frame's central half (never a corner close-up).
+            // Geometry only: it holds with or without the camera image.
+            if closeUp, !onItsMiddle(frame, subject: main.box) {
+                notes.append("off its middle")
             }
         } else if widest, abs(frame.midX - 0.5) < 0.02, abs(frame.midY - 0.5) < 0.02 {
             kind = .wide

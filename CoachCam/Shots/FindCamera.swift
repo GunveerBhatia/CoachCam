@@ -52,7 +52,7 @@ final class FindCamera: ObservableObject {
             if sweep != nil { finishSweep(reason: "switched to Manual") }
             cancelPendingSet(reason: "switched mode")
             chosen = nil
-            shotLog.add(autoMode ? "Mode: Auto" : "Mode: Manual")
+            ShotLog.add(.capture, autoMode ? "Mode: Auto" : "Mode: Manual")
             showTip()
         }
     }
@@ -76,8 +76,21 @@ final class FindCamera: ObservableObject {
         var number: Int
         var subject: Int?
         var chosen: ShotOption?
-        var index = 0
-        var taken = 0
+        /// Which step, photos taken and skipped, and how many the set will have (pure, tested).
+        var plan = SetPlanner.Progress()
+        var index: Int { plan.index }
+        var taken: Int { plan.taken }
+        var skipped: Int { plan.skipped }
+        /// The view when the set began (wide, before any zoom): the new angle counts a clear
+        /// change of the picture since then as a move. nil = not known.
+        var baseFingerprint: UInt64?
+        /// The view when the new-angle step began (after zooming back out).
+        var angleFingerprint: UInt64?
+        /// After the pause between shots: waiting for a frame analysed at the widest zoom
+        /// before planning the next shot, and when the widest zoom was first seen.
+        var waitWide = false
+        var wideSeenAt: Double?
+        var wideAnalysed = false
         /// How many times the current shot couldn't be lined up (each asks for an easier one).
         var easier = 0
         var targetStart = 0.0
@@ -91,11 +104,9 @@ final class FindCamera: ObservableObject {
         /// The frames already taken, in the wide view (the whole view = the full rect): a step
         /// that would repeat one is skipped, never re-shot.
         var frames: [CGRect] = []
-        /// Steps skipped (they'd repeat a photo, or the new angle never came).
-        var skipped = 0
         /// When the current shot became Ready (timing log).
         var readyAt: Double?
-        var step: SetPlanner.Step { SetPlanner.steps[min(index, SetPlanner.steps.count - 1)] }
+        var step: SetPlanner.Step { plan.step }
         /// The first try at a shot gets 8 s; each easier one 4 s (a set never drags on).
         var timeout: Double { easier == 0 ? FindCamera.sweepShotTimeout : FindCamera.sweepShotTimeout / 2 }
     }
@@ -112,6 +123,8 @@ final class FindCamera: ObservableObject {
     nonisolated static let sweepShotTimeout = 8.0
     /// Between shots of a set: zoom back out, then the next shot.
     nonisolated static let setPause = 0.5
+    /// After the pause: wait at most this long for a frame analysed at the widest zoom.
+    nonisolated static let wideWait = 1.0
     /// How fast the guide's one zoom ramps (doublings per second).
     nonisolated static let guideZoomRate: Float = 3.5
 
@@ -127,7 +140,6 @@ final class FindCamera: ObservableObject {
     let snapshot = FrameSnapshot()
     private(set) var picker: ShotPicker
     private weak var camera: CameraService?
-    private let shotLog = ShotLog.shared
 
     private var stabilizer = SubjectStabilizer()
     private var board = OptionBoard()
@@ -199,7 +211,7 @@ final class FindCamera: ObservableObject {
         applyThermalState()
         goWide(smooth: false)
         let note = (picker as? OnDeviceShotPicker)?.availabilityNote ?? OnDeviceShotPicker().availabilityNote
-        shotLog.add("Find the shot started · labels: \(picker.name) (on-device model \(note))")
+        ShotLog.add(.see, "Find the shot started · labels: \(picker.name) (on-device model \(note))")
         showTip()
     }
 
@@ -225,7 +237,7 @@ final class FindCamera: ObservableObject {
         stage = .looking
         if let thermalObserver { NotificationCenter.default.removeObserver(thermalObserver) }
         thermalObserver = nil
-        shotLog.add("Find the shot stopped · \(times.summary)")
+        ShotLog.add(.see, "Find the shot stopped · \(times.summary)")
     }
 
     /// The camera switched (front/back): start looking again.
@@ -345,7 +357,9 @@ final class FindCamera: ObservableObject {
             return
         }
         guard let s = sweep, time >= s.pausedUntil else { return }
-        if s.wholeView {
+        if s.waitWide {
+            planAfterPause(time: time, analysedAt: nil)
+        } else if s.wholeView {
             sweepWholeView(time: time)
         } else if time - s.targetStart > s.timeout {
             easierSweepShot(time: time)
@@ -397,6 +411,7 @@ final class FindCamera: ObservableObject {
                 startSetTimer()
                 setRunning = true
                 setProgress = 0
+                setCount = SetPlanner.Progress().count   // Not the last set's count.
                 ShotLog.add(.capture, "AUTO SET pressed before a shot was found: starts as soon as one is")
                 showTip()
             } else {
@@ -411,18 +426,19 @@ final class FindCamera: ObservableObject {
         setPending = false
         sweepCount += 1
         let pick = chosen ?? options.first
-        sweep = Sweep(number: sweepCount, subject: pick?.subjectID, chosen: pick)
+        sweep = Sweep(number: sweepCount, subject: pick?.subjectID, chosen: pick,
+                      baseFingerprint: lastFingerprint != 0 ? lastFingerprint : nil)
         startSetTimer()
         setRunning = true
         setProgress = 0
-        setCount = SetPlanner.steps.count
+        setCount = SetPlanner.Progress().count
         ShotLog.add(.capture, "AUTO SET #\(sweepCount): \(SetPlanner.steps.map(\.rawValue).joined(separator: ", ")) · subject \(pick?.subjectID.map(String.init) ?? "best") (\(chosen == nil ? "best" : "you chose"))")
         aimAtSweepShot(time: time)
     }
 
     /// Lines up the set's next shot, chosen from what the camera sees now.
     private func aimAtSweepShot(time: Double) {
-        guard var s = sweep, s.index < SetPlanner.steps.count, let camera else { return }
+        guard var s = sweep, !s.plan.done, let camera else { return }
         let step = s.step
         let fresh = ShotFinder.candidates(finderInput(zoom: camera.zoom))
         var o = SetPlanner.frame(for: step, subject: s.subject, candidates: fresh, easier: s.easier, avoid: s.frames)
@@ -453,7 +469,8 @@ final class FindCamera: ObservableObject {
         s.angle.reset()
         let subjectBox = s.subject.flatMap { id in lastSubjects.first { $0.id == id }?.box }
         s.cue = step == .angle ? SetPlanner.angleCue(subjectBox: subjectBox) : step.words
-        let n = times.picked(at: time, how: "auto \(s.index + 1) of \(SetPlanner.steps.count)")
+        // Photo number of the photos this set will have (after a skip: "3 of 3", never "4 of 3").
+        let n = times.picked(at: time, how: "auto \(s.taken + 1) of \(s.plan.count)")
         if var o {
             if o.id <= 0 { o.id = 1000 + s.index }
             s.wholeView = false
@@ -464,7 +481,7 @@ final class FindCamera: ObservableObject {
             places.hold([(id: o.id, rect: o.rect, lens: o.lens)])
             stage = .aiming
             LockFeedback.shared.prepare()
-            ShotLog.add(.choose, String(format: "PICK #%d (auto %d of %d, %@%@): %@ · %@ lens from %.1f× · %@", n, s.index + 1, SetPlanner.steps.count,
+            ShotLog.add(.choose, String(format: "PICK #%d (auto %d of %d, %@%@): %@ · %@ lens from %.1f× · %@", n, s.taken + 1, s.plan.count,
                                step.rawValue, s.easier > 0 ? ", easier" : "", o.kind.rawValue, lensText(o.lens), camera.zoom, o.notes))
             updateAim(rect: o.rect, zoom: camera.zoom, time: time)
         } else {
@@ -475,8 +492,8 @@ final class FindCamera: ObservableObject {
             guide = nil
             places.clear()
             stage = .aiming
-            ShotLog.add(.choose, String(format: "PICK #%d (auto %d of %d, %@): the whole view as it is · %@", n, s.index + 1,
-                               SetPlanner.steps.count, step.rawValue, s.cue))
+            ShotLog.add(.choose, String(format: "PICK #%d (auto %d of %d, %@): the whole view as it is · %@", n, s.taken + 1,
+                               s.plan.count, step.rawValue, s.cue))
         }
         showTip()
     }
@@ -488,7 +505,18 @@ final class FindCamera: ObservableObject {
         let m = motion.snapshot
         let go: Bool
         if s.step == .angle {
-            go = s.angle.update(time: time, turnX: m.turnX, turnY: m.turnY, rotationRate: m.rotationRate)
+            // A step to the side or a lower phone without tilting still changes the picture: it
+            // counts once the view differs clearly from the set's first view AND from the view
+            // when this step began (so drift from lining up earlier shots isn't a move).
+            if s.angleFingerprint == nil, lastFingerprint != 0 { s.angleFingerprint = lastFingerprint }
+            let sinceSet = s.baseFingerprint.map { ImageMetrics.distance($0, lastFingerprint) }
+            let sinceStep = s.angleFingerprint.map { ImageMetrics.distance($0, lastFingerprint) } ?? 0
+            let change = lastFingerprint == 0 ? 0 : min(sinceSet ?? sinceStep, sinceStep)
+            let movedBefore = s.angle.moved
+            go = s.angle.update(time: time, turnX: m.turnX, turnY: m.turnY, rotationRate: m.rotationRate, imageChange: change)
+            if !movedBefore, s.angle.moved {
+                ShotLog.add(.guide, "  new angle: moved (picture changed \(sinceSet.map(String.init) ?? "?") of 64 since the set began, \(sinceStep) since this step; \(s.angle.moveImage) counts)")
+            }
             if !go, s.angle.expired(time: time) {
                 // No real move: the same view again would repeat the first photo.
                 sweep = s
@@ -504,40 +532,44 @@ final class FindCamera: ObservableObject {
     }
 
     /// One shot of the set is lined up and steady: take it, zoom out, go to the next.
-    /// `zoom`: the zoom the target's rect is in (to remember the frame in the wide view).
+    /// `zoom`: the zoom the photo is taken at (to remember what it shows in the wide view).
     private func sweepShoot(time: Double, zoom: CGFloat?) {
         guard var s = sweep else { return }
-        s.taken += 1
-        setProgress = s.taken
         times.shot(at: time)
-        // Remember what this photo shows, in the wide view, so no later step repeats it.
+        // Remember what this photo really shows: the whole view at the zoom it was taken at, in
+        // the wide view (not the target box: the zoom may not have reached the lens), so no
+        // later step repeats it.
         let wide = max(camera?.minDisplayZoom ?? 0.5, 0.5)
-        let shown = target?.rect ?? CGRect(x: 0, y: 0, width: 1, height: 1)
-        s.frames.append(SetPlanner.inWideView(shown, zoom: zoom ?? camera?.zoom ?? wide, wideZoom: wide))
+        let shotZoom = zoom ?? camera?.zoom ?? wide
+        s.frames.append(SetPlanner.inWideView(CGRect(x: 0, y: 0, width: 1, height: 1), zoom: shotZoom, wideZoom: wide))
         let readyText = s.readyAt.map { String(format: "%.2f s", max(0, time - $0)) } ?? "- (whole view)"
-        ShotLog.add(.capture, String(format: "AUTO SHOT %d of %d (%@) · %.1f s after its pick · ready→trigger %@", s.index + 1,
-                                     SetPlanner.steps.count, s.step.rawValue, time - s.targetStart, readyText))
+        ShotLog.add(.capture, String(format: "AUTO SHOT %d of %d (%@) at %.1f× · %.1f s after its pick · ready→trigger %@", s.taken + 1,
+                                     s.plan.count, s.step.rawValue, shotZoom, time - s.targetStart, readyText))
+        s.plan.took()
+        setProgress = s.taken
         onAutoCapture?(target?.score ?? 0.5)
-        ShotLog.add(.capture, String(format: "  trigger→capture call %.0f ms", max(0, CACurrentMediaTime() - time) * 1000))
         nextSweepShot(&s, time: time)
     }
 
     private func nextSweepShot(_ s: inout Sweep, time: Double) {
         if let c = times.current { ShotLog.add(.guide, FindTimes.line(c)) }
-        s.index += 1
         s.easier = 0
-        guard s.index < SetPlanner.steps.count else {
+        guard !s.plan.done else {
             sweep = s
             finishSweep(reason: "set done")
             return
         }
-        // Zoom back out, then the next shot from what the camera sees then.
+        // Zoom back out, then the next shot from what the camera sees then (once a frame at
+        // the widest zoom has been analysed: see `planAfterPause`).
         s.wholeView = false
         s.trigger.reset()
         s.angle.reset()
         s.readyAt = nil
         s.targetStart = time + Self.setPause
         s.pausedUntil = time + Self.setPause
+        s.waitWide = true
+        s.wideSeenAt = nil
+        s.wideAnalysed = false
         sweep = s
         aim = nil
         guide = nil
@@ -548,8 +580,34 @@ final class FindCamera: ObservableObject {
         let number = s.number
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.setPause) { [weak self] in
             guard let self, self.sweep?.number == number else { return }
-            self.aimAtSweepShot(time: CACurrentMediaTime())
+            self.planAfterPause(time: CACurrentMediaTime(), analysedAt: nil)
         }
+    }
+
+    /// After the pause between shots, the next shot is planned only from a frame analysed at
+    /// the widest zoom (subjects seen while still zoomed in would aim it at the wrong place and
+    /// break the repeat check). Called on the pause's end, every analysed frame and the set's
+    /// clock; gives up after `wideWait` and plans with what it has.
+    private func planAfterPause(time: Double, analysedAt: Double?) {
+        guard var s = sweep, s.waitWide else { return }
+        let wide = max(camera?.minDisplayZoom ?? 0.5, 0.5)
+        // The zoom of the newest camera frame (not the zoom asked for). Noted during the pause
+        // too, so a wide frame analysed in the pause already counts.
+        let frameZoom = places.latestImage?.zoom ?? camera?.zoom ?? wide
+        if s.wideSeenAt == nil, frameZoom <= wide * 1.03 { s.wideSeenAt = time }
+        // An analysed frame captured after the widest zoom was reached (its subjects are now
+        // `lastSubjects`).
+        if let seen = s.wideSeenAt, let at = analysedAt, at >= seen { s.wideAnalysed = true }
+        guard time >= s.pausedUntil else { sweep = s; return }
+        let gaveUp = time - s.pausedUntil >= Self.wideWait
+        guard s.wideAnalysed || gaveUp else { sweep = s; return }
+        s.waitWide = false
+        sweep = s
+        ShotLog.add(.guide, String(format: "  next shot planned at %.2f× (%@, %.2f s after the pause)", frameZoom,
+                                   s.wideAnalysed ? "a frame analysed at the widest zoom"
+                                       : String(format: "no frame analysed at %.1f× within %.0f s: planned anyway", wide, Self.wideWait),
+                                   max(0, time - s.pausedUntil)))
+        aimAtSweepShot(time: time)
     }
 
     /// This step would repeat a photo already taken (or the new angle never came): skip it and
@@ -557,9 +615,8 @@ final class FindCamera: ObservableObject {
     private func skipSweepStep(time: Double, why: String) {
         guard var s = sweep else { return }
         ShotLog.add(.choose, "AUTO SKIP \(s.step.rawValue) (\(why))")
-        s.skipped += 1
-        setCount = max(s.taken, SetPlanner.steps.count - s.skipped)
-        s.index += 1
+        s.plan.skip()
+        setCount = s.plan.count
         s.easier = 0
         s.wholeView = false
         s.trigger.reset()
@@ -569,7 +626,7 @@ final class FindCamera: ObservableObject {
         aim = nil
         guide = nil
         target = nil
-        guard s.index < SetPlanner.steps.count else {
+        guard !s.plan.done else {
             sweep = s
             finishSweep(reason: "set done")
             return
@@ -743,6 +800,9 @@ final class FindCamera: ObservableObject {
             }
         }
         sweepWholeView(time: observation.time)
+        // Between set shots: this frame's subjects (just stored) may be the first ones seen at
+        // the widest zoom.
+        planAfterPause(time: CACurrentMediaTime(), analysedAt: observation.time)
 
         // Faster shutter when things move.
         let subjectSpeed = stable.map(\.speed).max() ?? 0
@@ -908,7 +968,7 @@ final class FindCamera: ObservableObject {
         let now = CACurrentMediaTime()
         if setPending {
             text = "Hold still. It starts by itself."
-        } else if let s = sweep, s.index < SetPlanner.steps.count, s.wholeView || now < s.wordsUntil || aim == nil {
+        } else if let s = sweep, !s.plan.done, s.wholeView || now < s.wordsUntil || aim == nil {
             text = s.cue
         } else if let aim {
             text = aim.cue == .ready ? (sweep != nil ? "Ready. Hold still." : "Ready. Press the button.") : aim.cue.rawValue

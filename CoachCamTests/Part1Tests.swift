@@ -71,6 +71,68 @@ final class Part1SetTests: XCTestCase {
         XCTAssertTrue(moved.update(time: 1.8, turnX: 0.3, turnY: 0, rotationRate: 0.05))
     }
 
+    /// "Step left" without tilting: the picture changes clearly, the gyro barely does. That
+    /// counts as a move; hand shake (a few bits) doesn't. No move gives up after 6 s.
+    func testAClearPictureChangeCountsAsAMove() {
+        var stepped = SetPlanner.AngleTrigger()
+        XCTAssertFalse(stepped.update(time: 0, turnX: 0, turnY: 0, rotationRate: 0.05, imageChange: 0))
+        XCTAssertFalse(stepped.update(time: 1, turnX: 0.02, turnY: 0, rotationRate: 0.3, imageChange: 22), "still moving")
+        XCTAssertTrue(stepped.moved)
+        XCTAssertFalse(stepped.update(time: 1.2, turnX: 0.02, turnY: 0, rotationRate: 0.05, imageChange: 22))
+        XCTAssertTrue(stepped.update(time: 1.8, turnX: 0.02, turnY: 0, rotationRate: 0.05, imageChange: 22), "moved, then held")
+        var shake = SetPlanner.AngleTrigger()
+        var fired = false
+        for k in 0...70 {
+            if shake.update(time: Double(k) * 0.1, turnX: 0.01, turnY: 0, rotationRate: 0.05, imageChange: 6) { fired = true }
+        }
+        XCTAssertFalse(fired, "a few bits of hand shake are not a move")
+        XCTAssertFalse(shake.expired(time: 5.9))
+        XCTAssertTrue(shake.expired(time: 6), "skipped after 6 s")
+    }
+
+    /// The set's photo count follows its skips: the slots and the shutter's arcs show `count`.
+    func testSkipsSetTheCount() {
+        var p = SetPlanner.Progress()
+        XCTAssertEqual(p.count, 4)
+        XCTAssertEqual(p.step, .scene)
+        p.took()                                   // scene
+        XCTAssertEqual(p.step, .subject)
+        p.skip()                                   // subject would repeat the scene
+        XCTAssertEqual(p.count, 3)
+        p.took()                                   // detail
+        XCTAssertEqual(p.step, .angle)
+        p.skip()                                   // no move came
+        XCTAssertTrue(p.done)
+        XCTAssertEqual(p.taken, 2)
+        XCTAssertEqual(p.count, 2, "skip subject + skip angle = 2 slots, 2 arcs")
+        p.took()                                   // past the end: nothing changes
+        XCTAssertEqual(p.taken, 2)
+
+        // A blank wall and no move: only the scene is new.
+        var wall = SetPlanner.Progress()
+        wall.took(); wall.skip(); wall.skip(); wall.skip()
+        XCTAssertTrue(wall.done)
+        XCTAssertEqual(wall.count, 1)
+
+        // Nothing skipped: 4.
+        var full = SetPlanner.Progress()
+        for _ in 0..<4 { full.took() }
+        XCTAssertEqual(full.count, 4)
+        XCTAssertTrue(full.done)
+    }
+
+    /// A shot remembered as the whole view at its real zoom: a 2× photo from 0.5× covers the
+    /// middle quarter; a zoom that stopped short at 1× covers the middle half, so a 2× frame
+    /// there is still new (IoU 0.25, twice the lens).
+    func testTheRememberedFrameIsWhatThePhotoShows() {
+        let at1 = SetPlanner.inWideView(whole, zoom: 1, wideZoom: 0.5)
+        XCTAssertEqual(at1, CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
+        let at2 = SetPlanner.inWideView(whole, zoom: 2, wideZoom: 0.5)
+        XCTAssertTrue(SetPlanner.clearlyDifferent(at1, at2))
+        XCTAssertFalse(SetPlanner.wholeViewTaken([at1]), "a 1× photo doesn't use up the whole view")
+        XCTAssertTrue(SetPlanner.wholeViewTaken([SetPlanner.inWideView(whole, zoom: 0.5, wideZoom: 0.5)]))
+    }
+
     /// Lined up and steady for 0.15 s (same gyro limit) is enough.
     func testTheAutoTriggerIsQuicker() {
         var t = AutoSweep.Trigger()
@@ -107,6 +169,22 @@ final class Part1MiddleTests: XCTestCase {
         let picks = ShotFinder.choose([corner, subject])
         XCTAssertEqual(picks.first?.kind, .subject)
         XCTAssertFalse(picks.contains { ShotFinder.isOffMiddle($0) }, "never on offer")
+    }
+
+    /// The corner check is geometry only: with no camera image every corner close-up is still
+    /// marked "off its middle", and no close-up of the middle is.
+    func testTheCornerCheckNeedsNoImage() {
+        let box = CGRect(x: 0.05, y: 0.05, width: 0.8, height: 0.8)   // A big thing a little off centre.
+        let input = ShotFinder.Input(subjects: [StableSubject(id: 1, kind: .object, box: box, confidence: 1, eyesOpen: nil, speed: 0)],
+                                     zoom: 0.5, lenses: [0.5, 1, 2, 4])
+        XCTAssertNil(input.image)
+        let details = ShotFinder.candidates(input).filter { $0.kind == .detail }
+        XCTAssertTrue(details.contains { ShotFinder.isOffMiddle($0) }, "corner close-ups exist here and are marked")
+        XCTAssertTrue(details.contains { !ShotFinder.isOffMiddle($0) }, "so are middle ones, unmarked")
+        for d in details {
+            XCTAssertEqual(ShotFinder.isOffMiddle(d), !ShotFinder.onItsMiddle(d.rect, subject: box), "\(d.rect)")
+        }
+        XCTAssertFalse(ShotFinder.choose(ShotFinder.candidates(input), input: input).contains { ShotFinder.isOffMiddle($0) })
     }
 
     /// A detail is never first while an uncut frame with the whole main subject scores ≥ 0.45, unless

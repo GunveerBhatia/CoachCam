@@ -4,8 +4,9 @@ import Foundation
 /// Auto's set: one press, 4 photos of the subject you chose (or the best one): the full scene,
 /// the whole subject, a detail, and a new angle you make by moving ("Lower the phone",
 /// "Step left"). Each next shot is chosen from what the camera sees now. A shot that can't be
-/// lined up is swapped for an easier one; a step that would repeat a photo already taken is
-/// skipped, so a set may end at 3 (or 2 when nothing else differs). Pure; tested.
+/// lined up is swapped for an easier one; a step that would repeat a photo already taken (or a
+/// new angle you never move for) is skipped, so a set has 1 to 4 photos (1 = a blank wall and
+/// no move: only the scene is new). Pure; tested.
 enum SetPlanner {
     enum Step: String, CaseIterable {
         case scene, subject, detail, angle
@@ -22,6 +23,27 @@ enum SetPlanner {
     }
 
     static let steps: [Step] = [.scene, .subject, .detail, .angle]
+
+    /// Where a set is: which step, how many photos taken and skipped, and how many it will
+    /// have (`count`: the slots and the shutter's arcs, always the same number).
+    struct Progress: Equatable {
+        private(set) var index = 0
+        private(set) var taken = 0
+        private(set) var skipped = 0
+
+        init() {}
+
+        /// The current step (the last one once the set is done).
+        var step: Step { SetPlanner.steps[min(index, SetPlanner.steps.count - 1)] }
+        var done: Bool { index >= SetPlanner.steps.count }
+        /// Photos this set will have: every step not skipped (never fewer than already taken).
+        var count: Int { max(taken, SetPlanner.steps.count - skipped) }
+
+        /// The current step's photo was taken; on to the next step.
+        mutating func took() { guard !done else { return }; taken += 1; index += 1 }
+        /// The current step was skipped (it would repeat a photo, or no move came).
+        mutating func skip() { guard !done else { return }; skipped += 1; index += 1 }
+    }
 
     /// The frame for a step, from what the camera sees now (`candidates` from ShotFinder).
     /// `easier` counts how many times this step couldn't be lined up: each time it asks for
@@ -85,24 +107,30 @@ enum SetPlanner {
         return b.midX > 0.5 ? "Step left" : "Step right"
     }
 
-    /// The new angle is ready once you've clearly moved the phone and then held it. Without a
-    /// real move it never shoots (that would repeat the first photo): after `giveUp` the step
-    /// is skipped instead.
+    /// The new angle is ready once you've clearly moved the phone and then held it. A move is a
+    /// turn of the phone (gyro) or a clear change of the picture since the set began ("Step
+    /// left", "Lower the phone" without tilting). Without a real move it never shoots (that
+    /// would repeat the first photo): after `giveUp` the step is skipped instead.
     struct AngleTrigger {
         var moveTurn = 0.12
+        /// Picture change that counts as a move: fingerprint bits differing (of 64). Hand shake
+        /// stays well under it ("the same picture" is ≤ 10 elsewhere); a new scene is > 20.
+        var moveImage = 16
         var hold = 0.5
         /// No real move and hold within this long: skip the step (never hangs).
-        var giveUp = 10.0
+        var giveUp = 6.0
         private var start: (time: Double, x: Double, y: Double)?
-        private var moved = false
+        private(set) var moved = false
         private var steadySince: Double?
 
         init() {}
 
-        mutating func update(time: Double, turnX: Double, turnY: Double, rotationRate: Double) -> Bool {
+        /// `imageChange`: fingerprint distance between the view now and the view when the set
+        /// began (0 = unknown or the same).
+        mutating func update(time: Double, turnX: Double, turnY: Double, rotationRate: Double, imageChange: Int = 0) -> Bool {
             if start == nil { start = (time, turnX, turnY) }
             guard let s = start else { return false }
-            if abs(turnX - s.x) + abs(turnY - s.y) > moveTurn { moved = true }
+            if abs(turnX - s.x) + abs(turnY - s.y) > moveTurn || imageChange >= moveImage { moved = true }
             if rotationRate < 0.15 { if steadySince == nil { steadySince = time } } else { steadySince = nil }
             let held = steadySince.map { time - $0 >= hold } ?? false
             return held && moved

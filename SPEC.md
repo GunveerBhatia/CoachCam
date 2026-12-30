@@ -19,7 +19,7 @@ Flow: **SEE** (camera + Vision) → **UNDERSTAND** (Gemini / Apple / rules) → 
    real move. A set may end at 3.
 3. No corners: "on its middle" means the subject centre sits in the frame's central half; such
    close-ups are barred from the first pick, the extra close-up option and Auto's detail step.
-   A detail is never first while a whole-subject frame of the main subject scores ≥ 0.3, unless
+   A detail is never first while an uncut whole-subject frame of the main subject scores ≥ 0.45, unless
    the subject already fills > 80% of the view.
 4. Hold still: log ready→trigger→exposure-done; clear "Hold still" when the exposure ends
    (didCapturePhoto), not after saving; trigger hold 0.3 → 0.15 s with the same gyro limit;

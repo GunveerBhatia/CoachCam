@@ -268,6 +268,7 @@ struct ShootScreen: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             if pendingTaps.remove(tapTime) != nil {
                 ShotLog.add(.capture, "PHOTO MISSING: press 5 s ago, no photo arrived")
+                if toast == "Hold still…" { toast = nil }   // Never left on screen for a photo that won't come.
                 autoSet?.failed(tap: tapTime)
                 finishSetIfComplete()
             }
@@ -517,6 +518,7 @@ struct SetShutter: View {
 
     var body: some View {
         ShutterButton(progress: smartOn && find.setRunning ? find.setProgress : 0,
+                      count: smartOn && find.setRunning ? find.setCount : SetPlanner.steps.count,
                       busy: smartOn && find.setRunning, action: action)
     }
 }

@@ -191,7 +191,7 @@ struct ResultsView: View {
             return
         }
         let kept = await store.keep(data, fileExtension: "jpg")
-        ShotLog.shared.add("EDIT saved as a copy: \(session.editDescription)")
+        ShotLog.add(.capture, "EDIT saved as a copy: \(session.editDescription)")
         if kept == nil {
             message = "Couldn't save the copy. Try again."
             return

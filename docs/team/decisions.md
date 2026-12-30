@@ -96,3 +96,7 @@ Date: 2026-12-28 (owner approval and changes applied the same day — see "Owner
 - Build 63 green (204 tests, 0 failures, 1 skipped = Photos framed-save test, UNVERIFIED, needs
   a real iPhone). Build A approvals (Everyday user, Designer, Tester; Photographer overruled on
   3 hurried rows) count from this build. Published as build-63.
+- v5 Part 1 (lead): a detail is held back from first pick only by an UNCUT whole-subject frame
+  scoring >= 0.45 (spec draft said 0.3). Replay: at 0.3 "breakfast" fell to a 0.47 whole view
+  "cut by the view", worse than build 63's plate close-up (owner: worse than build 63 = failure).
+  SPEC v5 updated. Tester's challenge noted.
