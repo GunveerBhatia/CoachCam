@@ -19,17 +19,18 @@ enum SceneModel: String, CaseIterable, Codable, Identifiable, Sendable {
         case .flashLite: return "Gemini 3.5 Flash-Lite"
         case .flash: return "Gemini 3.8 Flash"
         case .helium: return "Gemini Helium"
-        case .apple: return "Apple (on this phone)"
+        case .apple: return "Apple"
         }
     }
 
-    /// One line under the title.
+    /// One line under the title (Options → "Shot ideas"). What gets sent is said once, in the
+    /// Gemini notice, not on every row.
     var detail: String {
         switch self {
-        case .flashLite: return "Fastest online. Sends one small still to Google."
-        case .flash: return "Sharper ideas, a little slower. Sends one small still to Google."
-        case .helium: return "Google's newest small model. Sends one small still to Google."
-        case .apple: return "Works offline. Nothing leaves the phone."
+        case .flashLite: return "Fastest online ideas"
+        case .flash: return "Smarter, a little slower"
+        case .helium: return "Google's newest, slowest"
+        case .apple: return "On this phone. Private, works offline."
         }
     }
 

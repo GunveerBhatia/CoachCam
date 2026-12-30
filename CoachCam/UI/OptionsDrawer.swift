@@ -5,12 +5,19 @@ struct OptionsDrawer: View {
     @ObservedObject var camera: CameraService
     let find: FindCamera
     let openSettings: () -> Void
+    /// Compare models: what to compare and where the still comes from. nil hides the row.
+    /// The drawer presents CompareView itself (a sheet on top of the drawer), so ShootScreen
+    /// doesn't have to present a second sheet while this one is up. `still()` is called once,
+    /// on tap: return the latest camera frame (nil shows "No camera view to compare").
+    var compare: CompareSource? = nil
     @ObservedObject private var shotLog = ShotLog.shared
     @AppStorage(SettingsKey.coaching) private var coaching = true
     @AppStorage(SettingsKey.grid) private var grid = false
     @AppStorage(SettingsKey.sounds) private var sounds = true
     @AppStorage(SettingsKey.saveBestOnly) private var saveBestOnly = false
     @AppStorage(SettingsKey.showEdit) private var showEdit = true
+    @State private var compareStill: CGImage?
+    @State private var showCompare = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -23,6 +30,18 @@ struct OptionsDrawer: View {
                 row("Sounds", detail: "Quiet when your phone is on silent", isOn: $sounds)
                 row("Show the edit", detail: "Darkroom draws each change as it makes it", isOn: $showEdit)
                 row("Save only the best", detail: "In Auto, keep the best of each set", isOn: $saveBestOnly)
+                Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 6)
+                ShotIdeasPicker()
+                if let compare {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
+                        compareStill = compare.still()
+                        showCompare = true
+                    } label: {
+                        rowLabel("Compare models", systemImage: "square.stack")
+                    }
+                    .accessibilityHint("Sends the same camera view to every model and shows their ideas")
+                }
                 Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 6)
                 Button {
                     UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
@@ -43,9 +62,17 @@ struct OptionsDrawer: View {
             .padding(.horizontal, 26)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .sheet(isPresented: $showCompare, onDismiss: { compareStill = nil }) {
+            if let compare {
+                CompareView(still: compareStill, understanding: compare.understanding)
+                    .presentationDetents([.large])
+                    .presentationBackground(Theme.sheet)
+                    .presentationCornerRadius(26)
+            }
+        }
         .foregroundStyle(Theme.ink)
         .tint(Theme.ink)
-        .presentationDetents([.height(550), .large])
+        .presentationDetents([.height(640), .large])
         .presentationBackground(Theme.sheet)
         .presentationCornerRadius(26)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: coaching)
@@ -75,6 +102,13 @@ struct OptionsDrawer: View {
         .frame(minHeight: 50)
         .contentShape(Rectangle())
     }
+}
+
+/// What Compare models needs from the camera side (wired by ShootScreen).
+struct CompareSource {
+    let understanding: SceneUnderstanding
+    /// The latest camera still, or nil. Called on the main thread, once per tap.
+    let still: () -> CGImage?
 }
 
 /// A switch in warm white on near-black (no accent colour).

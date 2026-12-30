@@ -37,6 +37,7 @@ struct SettingsView: View {
                         .disabled(store.isSaving)
                     }
                 }
+                GeminiSettingsSection()
                 // TEMPORARY until Edit → Revert is confirmed on the phone; then remove.
                 Section {
                     LabeledContent("Full originals kept",

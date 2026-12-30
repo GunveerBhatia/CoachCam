@@ -554,3 +554,98 @@ goes to Apple's model with no frame words; the words-only path is logged. Not wi
   height to drive anything, say what to measure (pitch from the gyro is the only option).
 - **Challenge, Designer:** userMessage arrives at most once per session per kind. Put it in the tip
   line for 3 s, not a banner or alert; a key problem must never block the shutter.
+
+## Tester — review of Part 1 (67bff41, "fixes from the build 63 test")
+
+Read the whole diff; checked every Part1Tests assertion by hand (all should pass). No hang found:
+every skip path advances `index` and ends at 4; the scene step can't be skipped (nothing taken
+yet), so a set always has at least 1 photo. Exposure-done callback is dispatched to main and
+always lands before `onPhoto` (which awaits the save), so the timing dict and toast are safe.
+
+**Blockers**
+1. Shutter arcs ignore `setCount`. `UI/ShutterButton.swift:16-18` always draws 4 arcs;
+   `ShootScreen.swift:519` passes only `progress`. A set of 3 (now normal) ends with one empty
+   arc: looks failed. Fix: `ShutterButton(progress:, count: find.setCount, …)`,
+   `ForEach(0..<count)`, trim by `1/count`; add a11y value "2 of 3".
+2. Detail-first rule is weaker than the spec. SPEC Part 1.3 says a whole-subject frame
+   scoring >= 0.3 blocks a detail first; `Shots/ShotFinder.swift:662` uses `>= 0.45` (test
+   comment repeats it). A 0.35 whole-cake frame still lets the texture close-up win: the
+   owner's exact complaint. Fix: 0.3, or log a decision with replay evidence.
+
+**Should fix**
+- Corner check depends on the image: "off its middle" is only noted inside
+  `if closeUp, let image, let d = image.detail(frame)` (`ShotFinder.swift:259-267`). No image or
+  `detail` nil = a corner close-up passes as "middle". Move the `onItsMiddle` check up to `if closeUp`.
+- Pause 0.9 -> 0.5 s: candidates for the next step use `lastSubjects` that may still be from the
+  zoomed-in view (analysis is 2/s at heat level 2). Wrong boxes = wrong frames and wrong repeat
+  checks. Aim the next step only after one analysed frame at the wide zoom (fallback 1 s); log
+  the zoom used.
+- Angle step: a move is gyro turn only (`SetPlanner.swift:105`). "Step left"/"Lower the phone"
+  done without tilting never counts and the step is skipped after 10 s of waiting. Add image
+  change vs. the first photo (fingerprint distance) as a move; cut `giveUp` to 6 s.
+- Remembered frame is `target.rect` (`FindCamera.swift:515`), not what the photo shows (the
+  whole view at the shot's zoom). If the zoom didn't reach the lens, later repeat checks are
+  wrong. Store `inWideView(whole, zoom: zoom)`.
+- Pending press (`FindCamera.swift:~399`) doesn't reset `setCount`: slots show the last set's 3
+  (or 2), then jump to 4. Set it there too.
+- "Hold still..." still sticks if a photo never arrives (old bug): clear it in the 5 s
+  watchForPhoto timeout.
+
+**Nits**
+- PICK log says "auto 3 of 4" after a skip; use `setCount`.
+- "trigger->capture call" line (`FindCamera.swift:322`) times a dispatch, not the capture; the
+  timing line already has it. Drop it.
+- 4 untagged log lines (FindCamera.swift:55, 202, 228; ResultsView.swift:194).
+- SetPlanner header says a set may end at "3 (or 2)": it can end at 1 (blank wall, no move).
+- `setCount`/skip math lives in FindCamera, untested. Extract a pure step so a test can show
+  "skip subject + skip angle = 2 slots, 2 arcs".
+
+**Designer:** you approved 4 fixed arcs while the spec now allows sets of 3. The arcs and the
+slots must say the same number. Please check the shutter screenshot with a 3-photo set.
+**iOS developer:** the 0.45 vs 0.3 mismatch with the spec wasn't logged anywhere.
+
+**Only the iPhone proves:** whether 0.15 s hold gives sharp photos (low light, `.quality`);
+that didCapturePhoto really comes after the last frame is exposed; the 3.5 zoom rate looks
+smooth; real moves count for the angle; the 0.5 s pause under heat.
+
+Part 1 — Tester: REJECT: shutter arcs don't follow setCount (sets of 3 look unfinished); detail-first threshold 0.45 instead of the spec's 0.3. Approve once both are fixed and the corner check no longer needs the image.
+
+## iOS developer — Part 2 settings-side UI (not committed yet)
+
+Built: Options "Shot ideas: <model>" (opens the 4 models in place, tick on the chosen one,
+"Add a key in Settings first" on Gemini rows with no key), "Compare models" (cards: model, time,
+caption, idea names or "No answer — …"; one `[UNDERSTAND] COMPARE` log line), the Gemini notice,
+and Settings "Gemini (optional)" (key field, Paste, Save → test, masked key + Remove, the "Send
+camera view to Google" switch). Files: `UI/UnderstandViews.swift`, `UI/OptionsDrawer.swift`,
+`UI/SettingsView.swift`, `SceneModel` strings, `CoachCamTests/UnderstandUITests.swift`.
+
+- Compare is presented by the drawer itself (sheet on the drawer), not by ShootScreen: ShootScreen
+  presenting a second sheet while the drawer is up fails. Lead wires one argument:
+  `OptionsDrawer(…, compare: CompareSource(understanding: …, still: { latest frame }))`.
+- Paste uses SwiftUI `PasteButton`, not `UIPasteboard`: no "Allow Paste?" system alert.
+- Dropped the "(default)" tag on Flash-Lite: the tick already shows what's chosen.
+- **Challenge, Everyday user:** a bad key stays saved after the check fails (shown masked with
+  Remove). Deleting it on failure would also delete a good key when Google is just slow or the
+  phone is offline. The words say which case it is ("The key is saved; check it again later").
+- **Challenge, Designer:** the drawer now has 8 rows; its first stop grew 550 → 640 pt so
+  Settings stays visible. If that's too tall, move "Share log" out (it's also in Settings).
+
+Only the phone proves: the Keychain save/read on a sideloaded build, PasteButton look in the
+Form, nested sheet (notice over drawer) feel, real Gemini timing in Compare.
+
+## iOS developer — Part 1 review fixes (not committed, not built)
+
+All tester items except the 0.45 threshold (kept: lead's decision in decisions.md).
+- Arcs = `setCount` (ShutterButton `count:`, VoiceOver "2 of 3"); idle shows 4 faint arcs.
+- "Off its middle" is geometry only now (no image needed). Linux replay: no first-pick change,
+  checks no FAIL, messy whole-view-first 19/136. New test fails on the old code, passes now.
+- Next step is planned only after a frame analysed at the widest zoom (max 1 s); zoom logged.
+- Remembered frame = whole view at the shot's real zoom. Pending press resets the count.
+  "Hold still…" cleared on PHOTO MISSING. Log nits done. Skip/count math is
+  `SetPlanner.Progress`, tested ("skip subject + skip angle = 2").
+- **Tester:** I didn't take "fingerprint vs the first photo" as is. Drift from lining up the
+  subject/detail shots would count as a "move" and shoot a near-copy. A move now needs the
+  picture to differ (≥ 16 of 64 bits) from the set's first view AND from the view when the angle
+  step began. Gyro turn still counts as before. Wait cut to 6 s.
+- Only the iPhone proves: 16 bits is right for "Step left" (log line "new angle: moved …"
+  shows the real numbers); the wide-frame wait under heat (2 analyses/s) stays under 1 s.
