@@ -535,3 +535,22 @@ Known limits (not blocking):
 **Challenge, iOS developer:** three pushes in a row were never tested by CI (red, cancelled, cancelled), and the decisions log already lists approvals. Write "build N green" in decisions.md before any approval counts.
 
 **Only a real iPhone proves:** that the 0.7× crop of the ultra-wide looks sharp enough; that the 8 s/4 s timing feels right in the hand; that flipping during "it starts by itself" leaves no stray haptic or slot animation; and that the library is fast with limited Photos access.
+
+## v5 UNDERSTAND — iOS developer (code only, not built yet)
+
+New in `CoachCam/Shots/Understand/`: SceneModel, SceneReading (+ SceneValidator), GeminiClient,
+StillEncoder, KeyStore, AppleSceneReader, SceneUnderstanding (+ NetworkWatch, UnderstandSettings),
+IdeaPlacer, Deadline. Tests: `CoachCamTests/UnderstandTests.swift`, replies in
+`CoachCamTests/Fixtures/gemini/` (hand-written, no third-party content). ShotPicker: the picture now
+goes to Apple's model with no frame words; the words-only path is logged. Not wired into the camera.
+
+- What I can't promise: model ids `gemini-3.8-flash` and `gemini-helium` are from the brief; I can't
+  check them from here. A 404 becomes "Gemini isn't available here", never a crash. Apple's guided
+  generation with an image is new iOS 27 API: only CI shows it compiles; only the phone shows speed.
+- Must-keep words are only enforced where detection can find them (faces, people, animals). "The
+  menu" can't be located, so it isn't checked; I won't invent a box for it.
+- **Challenge, Photographer:** camera height ("low", "high") is advice text only. The phone can't
+  tell how high it's held, so no frame is checked for it and nothing waits for it. If you want
+  height to drive anything, say what to measure (pitch from the gyro is the only option).
+- **Challenge, Designer:** userMessage arrives at most once per session per kind. Put it in the tip
+  line for 3 s, not a banner or alert; a key problem must never block the shutter.

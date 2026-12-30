@@ -37,21 +37,27 @@ final class FrameAnalyzer {
     private var sceneLabels: [String] = []
     private var previousGrid: [UInt8] = []
     private var previousTime: Double = 0
-    private let humanRequest: VNDetectHumanRectanglesRequest = {
-        let r = VNDetectHumanRectanglesRequest()
-        r.upperBodyOnly = false
-        return r
-    }()
+    private let humanRequest = FrameAnalyzer.makeHumanRequest()
     private let faceRequest = VNDetectFaceLandmarksRequest()
     private let animalRequest = VNRecognizeAnimalsRequest()
     private let saliencyRequest = VNGenerateObjectnessBasedSaliencyImageRequest()
     /// Text (signs, posters): "something interesting" next to a person.
-    private let textRequest: VNDetectTextRectanglesRequest = {
+    private let textRequest = FrameAnalyzer.makeTextRequest()
+    private let sceneRequest = VNClassifyImageRequest()
+
+    /// Whole bodies, not only upper bodies. (Shared by the live and still paths.)
+    static func makeHumanRequest() -> VNDetectHumanRectanglesRequest {
+        let r = VNDetectHumanRectanglesRequest()
+        r.upperBodyOnly = false
+        return r
+    }
+
+    /// Lines of text only, no character boxes. (Shared by the live and still paths.)
+    static func makeTextRequest() -> VNDetectTextRectanglesRequest {
         let r = VNDetectTextRectanglesRequest()
         r.reportCharacterBoxes = false
         return r
-    }()
-    private let sceneRequest = VNClassifyImageRequest()
+    }
 
     /// Words in Apple's scene labels that mean "landscape".
     private static let landscapeWords = [
@@ -149,80 +155,23 @@ final class FrameAnalyzer {
         let w = CVPixelBufferGetWidth(small), h = CVPixelBufferGetHeight(small)
         let uprightSize = geometry.angle % 180 == 0 ? CGSize(width: w, height: h) : CGSize(width: h, height: w)
 
-        var candidates: [Candidate] = []
-        let faces = faceRequest.results ?? []
-        var usedFaces = Set<Int>()
-        for human in humanRequest.results ?? [] {
-            let box = FrameGeometry.upright(fromVision: human.boundingBox)
-            var eyes: Bool?
-            for (i, face) in faces.enumerated() where !usedFaces.contains(i) {
-                let faceBox = FrameGeometry.upright(fromVision: face.boundingBox)
-                if box.contains(faceBox.center) {
-                    usedFaces.insert(i)
-                    eyes = Self.eyesOpen(face, imageSize: uprightSize)
-                    break
-                }
-            }
-            candidates.append(Candidate(kind: .person, box: box, confidence: Double(human.confidence), eyesOpen: eyes))
-        }
-        // How bright each face is, for face exposure (preview luma of the inner face).
+        let results = VisionResults(humans: humanRequest.results ?? [], faces: faceRequest.results ?? [],
+                                    animals: animalRequest.results ?? [],
+                                    salient: saliencyRequest.results?.first?.salientObjects ?? [],
+                                    text: textRequest.results ?? [])
+        // Brightness of an upright rect, read from the full frame's luma plane.
+        var meanUpright: ((CGRect) -> Double)?
         if let luma {
-            observation.faces = faces.map { face in
-                let box = FrameGeometry.upright(fromVision: face.boundingBox)
-                return FaceSample(box: box, luma: luma.mean(inSensorRect: sensorRect(Self.innerFace(box), geometry)))
-            }
+            meanUpright = { rect in luma.mean(inSensorRect: self.sensorRect(rect, geometry)) }
         }
-        // A face with no body found (close-ups): the person is roughly the face, widened.
-        for (i, face) in faces.enumerated() where !usedFaces.contains(i) {
-            let f = FrameGeometry.upright(fromVision: face.boundingBox)
-            let box = CGRect(x: f.minX - f.width * 0.6, y: f.minY - f.height * 0.3,
-                             width: f.width * 2.2, height: f.height * 2.6)
-                .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-            candidates.append(Candidate(kind: .person, box: box, confidence: Double(face.confidence),
-                                        eyesOpen: Self.eyesOpen(face, imageSize: uprightSize)))
-        }
-        for animal in animalRequest.results ?? [] {
-            candidates.append(Candidate(kind: .animal, box: FrameGeometry.upright(fromVision: animal.boundingBox),
-                                        confidence: Double(animal.confidence)))
-        }
-        if let saliency = saliencyRequest.results?.first {
-            for object in saliency.salientObjects ?? [] {
-                let box = FrameGeometry.upright(fromVision: object.boundingBox)
-                guard box.area < 0.6 else { continue }     // "Everything" isn't an object.
-                candidates.append(Candidate(kind: .object, box: box, confidence: Double(object.confidence)))
-            }
-        }
-        let textBoxes = (textRequest.results ?? []).map { FrameGeometry.upright(fromVision: $0.boundingBox) }
-        for sign in Self.textClusters(textBoxes) {
-            candidates.append(Candidate(kind: .object, box: sign, confidence: 0.85))
-        }
-        // How much each thing stands out from what's right around it, how bright it is, and
-        // (while following a shot) what it looks like.
-        if let luma {
-            for i in candidates.indices {
-                let box = candidates[i].box.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-                guard !box.isNull, box.width > 0, box.height > 0 else { continue }
-                let around = box.insetBy(dx: -box.width * 0.35, dy: -box.height * 0.35)
-                    .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-                let inner = luma.mean(inSensorRect: sensorRect(box, geometry))
-                let outer = luma.mean(inSensorRect: sensorRect(around, geometry))
-                let ringArea = Double(around.area - box.area)
-                if ringArea > 1e-5 {
-                    let ring = (outer * Double(around.area) - inner * Double(box.area)) / ringArea
-                    candidates[i].contrast = abs(inner - ring)
-                }
-                candidates[i].luma = inner
-            }
-        }
-        observation.candidates = candidates
+        let built = Self.buildCandidates(results, uprightSize: uprightSize, meanUpright: meanUpright)
+        if let faces = built.faces { observation.faces = faces }
+        observation.candidates = built.candidates
 
         if classifyNow {
-            let labels = sceneRequest.results ?? []
-            sceneLabels = labels.filter { $0.confidence > 0.3 }.prefix(4).map(\.identifier)
-            landscapeScore = labels
-                .filter { label in Self.landscapeWords.contains { label.identifier.lowercased().contains($0) } }
-                .map { Double($0.confidence) }
-                .max() ?? 0
+            let summary = Self.sceneSummary(sceneRequest.results ?? [])
+            sceneLabels = summary.labels
+            landscapeScore = summary.landscape
         }
         observation.landscapeScore = landscapeScore
         observation.sceneLabels = sceneLabels
@@ -284,6 +233,205 @@ final class FrameAnalyzer {
               let left = landmarks.leftEye, let right = landmarks.rightEye else { return nil }
         return ImageMetrics.eyesOpen(left: left.pointsInImage(imageSize: imageSize),
                                      right: right.pointsInImage(imageSize: imageSize))
+    }
+}
+
+// MARK: - Shared candidate building (live frames and still photos)
+
+extension FrameAnalyzer {
+    /// The raw Vision results for one analysed image.
+    struct VisionResults {
+        var humans: [VNHumanObservation] = []
+        var faces: [VNFaceObservation] = []
+        var animals: [VNRecognizedObjectObservation] = []
+        var salient: [VNRectangleObservation] = []
+        var text: [VNTextObservation] = []
+    }
+
+    /// Turns Vision results into candidates: people (with their face's eyes), face-only people,
+    /// animals, salient objects (< 0.6 of the view), text clusters; then, when brightness is
+    /// available (`meanUpright`: average 0–1 of an upright rect), each one's contrast and luma
+    /// and each face's brightness (`faces` is nil without brightness, as on the live path).
+    /// Used by both the live camera path and `analyzeStill`, so they can't drift apart.
+    static func buildCandidates(_ results: VisionResults, uprightSize: CGSize,
+                                meanUpright: ((CGRect) -> Double)?) -> (candidates: [Candidate], faces: [FaceSample]?) {
+        var candidates: [Candidate] = []
+        let faces = results.faces
+        var usedFaces = Set<Int>()
+        for human in results.humans {
+            let box = FrameGeometry.upright(fromVision: human.boundingBox)
+            var eyes: Bool?
+            for (i, face) in faces.enumerated() where !usedFaces.contains(i) {
+                let faceBox = FrameGeometry.upright(fromVision: face.boundingBox)
+                if box.contains(faceBox.center) {
+                    usedFaces.insert(i)
+                    eyes = Self.eyesOpen(face, imageSize: uprightSize)
+                    break
+                }
+            }
+            candidates.append(Candidate(kind: .person, box: box, confidence: Double(human.confidence), eyesOpen: eyes))
+        }
+        // How bright each face is, for face exposure (preview luma of the inner face).
+        var samples: [FaceSample]?
+        if let meanUpright {
+            samples = faces.map { face in
+                let box = FrameGeometry.upright(fromVision: face.boundingBox)
+                return FaceSample(box: box, luma: meanUpright(Self.innerFace(box)))
+            }
+        }
+        // A face with no body found (close-ups): the person is roughly the face, widened.
+        for (i, face) in faces.enumerated() where !usedFaces.contains(i) {
+            let f = FrameGeometry.upright(fromVision: face.boundingBox)
+            let box = CGRect(x: f.minX - f.width * 0.6, y: f.minY - f.height * 0.3,
+                             width: f.width * 2.2, height: f.height * 2.6)
+                .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            candidates.append(Candidate(kind: .person, box: box, confidence: Double(face.confidence),
+                                        eyesOpen: Self.eyesOpen(face, imageSize: uprightSize)))
+        }
+        for animal in results.animals {
+            candidates.append(Candidate(kind: .animal, box: FrameGeometry.upright(fromVision: animal.boundingBox),
+                                        confidence: Double(animal.confidence)))
+        }
+        for object in results.salient {
+            let box = FrameGeometry.upright(fromVision: object.boundingBox)
+            guard box.area < 0.6 else { continue }     // "Everything" isn't an object.
+            candidates.append(Candidate(kind: .object, box: box, confidence: Double(object.confidence)))
+        }
+        let textBoxes = results.text.map { FrameGeometry.upright(fromVision: $0.boundingBox) }
+        for sign in Self.textClusters(textBoxes) {
+            candidates.append(Candidate(kind: .object, box: sign, confidence: 0.85))
+        }
+        // How much each thing stands out from what's right around it, and how bright it is.
+        if let meanUpright {
+            for i in candidates.indices {
+                let box = candidates[i].box.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                guard !box.isNull, box.width > 0, box.height > 0 else { continue }
+                let around = box.insetBy(dx: -box.width * 0.35, dy: -box.height * 0.35)
+                    .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                let inner = meanUpright(box)
+                let outer = meanUpright(around)
+                let ringArea = Double(around.area - box.area)
+                if ringArea > 1e-5 {
+                    let ring = (outer * Double(around.area) - inner * Double(box.area)) / ringArea
+                    candidates[i].contrast = abs(inner - ring)
+                }
+                candidates[i].luma = inner
+            }
+        }
+        return (candidates, samples)
+    }
+
+    /// Apple's scene labels → up to 4 likely labels and how much it looks like a landscape (0–1).
+    static func sceneSummary(_ labels: [VNClassificationObservation]) -> (labels: [String], landscape: Double) {
+        let top = labels.filter { $0.confidence > 0.3 }.prefix(4).map(\.identifier)
+        let landscape = labels
+            .filter { label in Self.landscapeWords.contains { label.identifier.lowercased().contains($0) } }
+            .map { Double($0.confidence) }
+            .max() ?? 0
+        return (Array(top), landscape)
+    }
+
+    /// What `analyzeStill` found in one upright photo.
+    struct StillAnalysis {
+        /// Candidates, faces (with brightness), landscape score, scene labels and brightness,
+        /// built exactly as for a live frame (scene labels every time, not every 4th frame).
+        var observation: FrameObservation
+        /// A small upright brightness picture (96 × 128 portrait, 128 × 96 landscape), like
+        /// the camera's, for ShotFinder.
+        var image: LumaImage?
+        /// Vision requests that failed even after retrying on the CPU ("Request: error").
+        var errors: [String]
+        /// Requests that only worked on the CPU (the iOS Simulator often needs this).
+        var cpuFallbacks: [String]
+    }
+
+    /// Analyses an upright still photo with the same Vision requests and the same candidate
+    /// building as a live frame. For tests and tools only; the camera never calls this.
+    /// Each request runs on its own, so one failing (common on the Simulator) doesn't lose the
+    /// others; a failed request is retried on the CPU.
+    static func analyzeStill(_ image: CGImage, time: Double = 0) -> StillAnalysis {
+        let human = makeHumanRequest()
+        let face = VNDetectFaceLandmarksRequest()
+        let animal = VNRecognizeAnimalsRequest()
+        let saliency = VNGenerateObjectnessBasedSaliencyImageRequest()
+        let text = makeTextRequest()
+        let scene = VNClassifyImageRequest()
+        let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
+        var errors: [String] = [], cpu: [String] = []
+        for request in [human, face, animal, saliency, text, scene] as [VNRequest] {
+            let name = String(describing: type(of: request))
+            do {
+                try handler.perform([request])
+            } catch {
+                // `usesCPUOnly` is deprecated (iOS 17) but still there; set it only if it exists.
+                let setter = NSSelectorFromString("setUsesCPUOnly:")
+                guard request.responds(to: setter) else {
+                    errors.append("\(name): \(error.localizedDescription)")
+                    continue
+                }
+                request.setValue(true, forKey: "usesCPUOnly")
+                do {
+                    try handler.perform([request])
+                    cpu.append(name)
+                } catch let retry {
+                    errors.append("\(name): \(retry.localizedDescription)")
+                }
+            }
+        }
+
+        let gray = grayPixels(image)
+        var meanUpright: ((CGRect) -> Double)?
+        if let gray {
+            meanUpright = { rect in
+                gray.pixels.withUnsafeBufferPointer { buf -> Double in
+                    guard let base = buf.baseAddress else { return 0 }
+                    return LumaPlane.mean(pixels: base, width: gray.width, height: gray.height, rowBytes: gray.width, rect: rect)
+                }
+            }
+        }
+        let results = VisionResults(humans: human.results ?? [], faces: face.results ?? [],
+                                    animals: animal.results ?? [],
+                                    salient: saliency.results?.first?.salientObjects ?? [],
+                                    text: text.results ?? [])
+        let size = CGSize(width: image.width, height: image.height)
+        let built = buildCandidates(results, uprightSize: size, meanUpright: meanUpright)
+        let summary = sceneSummary(scene.results ?? [])
+        var observation = FrameObservation(time: time, candidates: built.candidates, landscapeScore: summary.landscape)
+        observation.faces = built.faces ?? []
+        observation.sceneLabels = summary.labels
+        if let meanUpright { observation.brightness = meanUpright(CGRect(x: 0, y: 0, width: 1, height: 1)) }
+
+        var small: LumaImage?
+        if let meanUpright {
+            let portrait = image.height >= image.width
+            let w = portrait ? 96 : 128, h = portrait ? 128 : 96
+            var px = [Float](repeating: 0, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let cell = CGRect(x: CGFloat(x) / CGFloat(w), y: CGFloat(y) / CGFloat(h),
+                                      width: 1 / CGFloat(w), height: 1 / CGFloat(h))
+                    px[y * w + x] = Float(meanUpright(cell) * 255)
+                }
+            }
+            small = LumaImage(width: w, height: h, pixels: px)
+        }
+        return StillAnalysis(observation: observation, image: small, errors: errors, cpuFallbacks: cpu)
+    }
+
+    /// The photo as 8-bit grey, upright, row 0 at the top (Core Graphics' grey conversion,
+    /// close to but not exactly the camera's Y plane).
+    static func grayPixels(_ image: CGImage) -> (pixels: [UInt8], width: Int, height: Int)? {
+        let w = image.width, h = image.height
+        guard w > 0, h > 0 else { return nil }
+        var pixels = [UInt8](repeating: 0, count: w * h)
+        let ok = pixels.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        return ok ? (pixels, w, h) : nil
     }
 }
 

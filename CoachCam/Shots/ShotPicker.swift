@@ -105,8 +105,9 @@ final class RuleShotPicker: ShotPicker {
 
 /// Apple's on-device language model (Apple Intelligence), when this iPhone has it turned on.
 /// It looks at the real view with the candidate frames drawn and numbered on it (where this
-/// iOS lets the model take images), plus the same frames in words, and answers
-/// "number | label | tip". It never places a frame; that stays with the measured frames.
+/// iOS lets the model take images) with no frame descriptions in words (it copied them), and
+/// answers "number | label | tip". Without image input it is asked in words (logged).
+/// It never places a frame; that stays with the measured frames.
 final class OnDeviceShotPicker: ShotPicker {
     let name = "on-device model"
     private(set) var lastUsedImage = false
@@ -150,15 +151,22 @@ final class OnDeviceShotPicker: ShotPicker {
         tip: at most 6 words telling the photographer one thing to do. No numbers in the tip.
         """
 
+    /// What goes with the picture: no frame descriptions, no scene labels, only how many boxes.
+    static func imageQuestion(count: Int) -> String {
+        "The picture shows \(count) numbered yellow boxes, numbers 1 to \(count). "
+            + "Which would a person want to post? Reply on one line: number | label | tip"
+    }
+
     func answer(_ facts: PickerFacts) async -> PickerAnswer? {
         lastUsedImage = false
         #if canImport(FoundationModels)
         guard isAvailable, !facts.options.isEmpty else { return nil }
         let words = Self.describe(facts)
         do {
+            // With a picture, the picture only: the model copied the frame descriptions
+            // ("an object, in the middle") into its labels (owner, v5).
             if let image = facts.image, OnDeviceImagePrompt.supported {
-                let question = words + "\nThe numbers above match the numbered boxes in the picture. "
-                    + "Which would a person want to post? Reply on one line: number | label | tip"
+                let question = Self.imageQuestion(count: facts.options.count)
                 do {
                     if let text = try await OnDeviceImagePrompt.respond(instructions: Self.instructions, text: question, image: image) {
                         lastUsedImage = true
@@ -168,6 +176,8 @@ final class OnDeviceShotPicker: ShotPicker {
                     Log.warn("On-device picker didn't take the image (\(error.localizedDescription)); asking in words")
                 }
             }
+            let why = facts.image == nil ? "no picture" : (OnDeviceImagePrompt.supported ? "image refused" : "no image input on this iOS")
+            Log.info("[UNDERSTAND] on-device picker asked in words only (\(why))")
             let session = LanguageModelSession(instructions: Self.wordsOnlyInstructions)
             let response = try await session.respond(to: words + "\nWhich would a person want to post? Reply on one line: number | label | tip")
             return PickerText.parse(response.content, count: facts.options.count)

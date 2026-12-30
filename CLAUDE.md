@@ -20,7 +20,9 @@ superseded; where anything conflicts, SPEC.md wins.
 - **Guard every AVFoundation setter** with its `isSupported` / `can…` / `available…` check
   first. Unsupported setters throw ObjC exceptions Swift can't catch (this is how
   `deliversPreviewSizedOutputBuffers` crashed build 6). Log what was enabled and what wasn't.
-- **Everything on-device.** No accounts, ads, analytics, network calls or paid APIs.
+- **Everything on-device.** No accounts, ads, analytics, network calls or paid APIs. One owner-approved
+  exception (SPEC v5): opt-in Gemini scene reading with the owner's own Keychain key, one ~768 px still,
+  no metadata, consent first. Apple's model and the rules work with no key and offline.
 - **No paid-account entitlements** (no App Groups, iCloud, push, HealthKit, etc.). Free Apple ID
   sideloading via iloader/SideStore must keep working.
 - **Bundle ID stays `com.gunveer.coachcam`.**

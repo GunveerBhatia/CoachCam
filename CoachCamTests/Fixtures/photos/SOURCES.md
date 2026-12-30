@@ -48,3 +48,7 @@ No photos of the owner are stored in this repository.
 
 The `messy_` photos are unposed, cluttered scenes (an office, a desk full of gear, a lunch
 table, a baby with cake): the kind of view a hurried phone sees, not a photographer's framing.
+
+`color/*.jpg` are 640 px colour versions of the same Flickr/COCO photos listed above (same
+names, same licences), with EXIF stripped. `RealDetectionTests` runs them through the app's
+real Vision detection (`FrameAnalyzer.analyzeStill`).

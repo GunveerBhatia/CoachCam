@@ -1,0 +1,22 @@
+{
+ "candidates": [
+  {
+   "content": {
+    "parts": [
+     {
+      "text": "{\"caption\": \"Woman reading menu\", \"subject\": \"woman at a cafe table\", \"action\": \"reading the menu\", \"setting\": \"street c"
+     }
+    ],
+    "role": "model"
+   },
+   "finishReason": "MAX_TOKENS",
+   "index": 0
+  }
+ ],
+ "usageMetadata": {
+  "promptTokenCount": 300,
+  "candidatesTokenCount": 120,
+  "totalTokenCount": 420
+ },
+ "modelVersion": "gemini-3.5-flash-lite"
+}

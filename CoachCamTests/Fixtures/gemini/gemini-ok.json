@@ -1,0 +1,26 @@
+{
+ "candidates": [
+  {
+   "content": {
+    "parts": [
+     {
+      "text": "Looking at the frame...",
+      "thought": true
+     },
+     {
+      "text": "{\"caption\": \"Woman reading menu\", \"subject\": \"woman at a cafe table\", \"action\": \"reading the menu\", \"setting\": \"street cafe\", \"mustKeep\": [\"her face\", \"the menu\", \"hands\"], \"ideas\": [{\"name\": \"Menu close-up\", \"distance\": \"close\", \"height\": \"chest\", \"tip\": \"Step closer and wait for her to turn a page\"}, {\"name\": \"Cafe table\", \"distance\": \"medium\", \"height\": \"eye\", \"tip\": \"Step left so the street is behind her\"}, {\"name\": \"Street corner\", \"distance\": \"wide\", \"height\": \"chest\", \"tip\": \"Back up two steps to show the cafe\"}]}"
+     }
+    ],
+    "role": "model"
+   },
+   "finishReason": "STOP",
+   "index": 0
+  }
+ ],
+ "usageMetadata": {
+  "promptTokenCount": 300,
+  "candidatesTokenCount": 120,
+  "totalTokenCount": 420
+ },
+ "modelVersion": "gemini-3.5-flash-lite"
+}
