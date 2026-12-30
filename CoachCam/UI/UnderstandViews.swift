@@ -10,7 +10,7 @@ import SwiftUI
 enum UnderstandText {
     static let noKeyLine = "Add a key in Settings first"
     static let noticeTitle = "Use Gemini for ideas?"
-    static let noticeBody = "To suggest shots, Klarity sends one small picture of the camera view to Google — no location, no saved photos. On Google's free tier, Google may use it to improve its products."
+    static let noticeBody = "To suggest shots, Klarity sends a small picture of the camera view to Google each time it looks for shots — no location, no saved photos. On Google's free tier, Google may keep it, have people review it and use it to improve its products."
     static let allow = "Use Gemini"
     static let keepApple = "Keep on this phone"
     static let keyWorks = "Key works"
@@ -376,6 +376,7 @@ struct GeminiSettingsSection: View {
     @State private var masked: String?
     @State private var check: Check = .none
     @State private var consentOn = UnderstandSettings.consent == true
+    @State private var askConsent = false
 
     var body: some View {
         Section {
@@ -412,8 +413,20 @@ struct GeminiSettingsSection: View {
             Toggle(UnderstandText.consentLabel, isOn: $consentOn)
                 .onChange(of: consentOn) { _, on in
                     guard UnderstandSettings.consent != on else { return }
-                    UnderstandSettings.consent = on
-                    Log.info("[UNDERSTAND] send to Google: \(on ? "on" : "off")")
+                    // Turning it on shows the notice first; only "Use Gemini" turns it on.
+                    if on { askConsent = true; return }
+                    UnderstandSettings.consent = false
+                    Log.info("[UNDERSTAND] send to Google: off")
+                }
+                .geminiNoticeSheet(isPresented: $askConsent, onAllow: {
+                    UnderstandSettings.consent = true
+                    Log.info("[UNDERSTAND] send to Google: on")
+                }, onKeepApple: {
+                    consentOn = false
+                })
+                .onChange(of: askConsent) { _, showing in
+                    // Swiped away without an answer: the switch goes back off.
+                    if !showing, UnderstandSettings.consent != true { consentOn = false }
                 }
         } header: {
             Text("Gemini (optional)")
