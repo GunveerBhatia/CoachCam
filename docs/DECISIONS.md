@@ -152,3 +152,11 @@ The owner is asleep and asked not to be asked. Each entry: what, why, simplest o
   (0.12), a frame about a lesser thing needs +0.08. Added 9 real unposed photos (COCO, CC BY)
   to the fixtures; hurried views now let a person cut by the photo's edge continue into the
   mirror. A cut passer-by is a cost, not a bar to the first pick.
+
+## 2026-12-30 — v5 "understand the scene"
+- Owner approved an opt-in network call to Google Gemini with their own Keychain-stored key
+  (one ~768 px still, metadata stripped, consent notice first). All else stays on-device.
+- Model IDs checked on Google's docs 2026-12-30: gemini-3.5-flash-lite, gemini-3.8-flash
+  (minimum thinking LOW), gemini-helium. Kept in one list (SceneModel).
+- Default model Gemini 3.5 Flash-Lite (owner) over Apple (everyday user).
+- Plan in SPEC.md (v5). Presets/Darkroom paused, code kept.

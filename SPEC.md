@@ -1,3 +1,67 @@
+# Klarity — Spec v5 plan (2026-12-30): understand the scene
+
+> Owner brief of 2026-12-30. Overrides v4 below where they differ. Build 63 is the last good
+> build (finds fast, freezes, Auto finishes): don't break it. Presets and Darkroom are paused
+> (keep the code, no new work, nothing published for them).
+> **Rule change approved by the owner:** an opt-in call to Google Gemini with the owner's own key
+> is allowed (one ~768 px still, no metadata). Everything else stays on-device; Apple's model and
+> the rules work with no key and offline.
+
+Flow: **SEE** (camera + Vision) → **UNDERSTAND** (Gemini / Apple / rules) → **CHOOSE**
+(ShotFinder places exact frames) → **GUIDE** (dots, aim) → **CAPTURE**. Log lines carry the tag.
+
+## Part 1 — fixes from the build 63 test (own commit)
+1. Auto dots: stop drawing pre-set dots while a set runs (they're stale and not tappable);
+   the current target keeps its tracked place (camera engineer: FindOverlay draws frozen
+   `optionMarks` while `aim == nil` between shots).
+2. Distinct set: Sweep remembers each shot's frame; a step whose frame overlaps a taken one
+   (IoU ≥ 0.5 and zoom ratio < 1.4) is skipped, never re-shot. The angle step shoots only after a
+   real move. A set may end at 3.
+3. No corners: "on its middle" means the subject centre sits in the frame's central half; such
+   close-ups are barred from the first pick, the extra close-up option and Auto's detail step.
+   A detail is never first while a whole-subject frame of the main subject scores ≥ 0.3, unless
+   the subject already fills > 80% of the view.
+4. Hold still: log ready→trigger→exposure-done; clear "Hold still" when the exposure ends
+   (didCapturePhoto), not after saving; trigger hold 0.3 → 0.15 s with the same gyro limit;
+   pause between set shots 0.9 → 0.5 s; zoom ramp faster.
+5. Auto hint: "Press once for a full set."
+6. Log tags SEE / UNDERSTAND / CHOOSE / GUIDE / CAPTURE via `ShotLog.add(.stage, …)`.
+
+## Part 2 — understand the scene
+- `Shots/Understand/`: `SceneModel` (one list: Gemini 3.5 Flash-Lite `gemini-3.5-flash-lite`
+  default, Gemini 3.8 Flash `gemini-3.8-flash` (thinking LOW, its minimum), Gemini Helium
+  `gemini-helium`, Apple), `SceneReading` (caption, subject, action, setting, mustKeep, 3–4
+  ideas: name, close/medium/wide, camera height, tip) + validator (banned generic words, lengths,
+  ≥ 2 distances), `GeminiClient` (generateContent, key in header, JSON schema, thinking MINIMAL,
+  media resolution MEDIUM, 2.5 s), `AppleSceneReader` (FoundationModels; image only, no
+  PickerText words), `SceneUnderstanding` (Gemini → Apple → rules; first shown result frozen; late
+  answers only logged), `KeyStore` (Keychain, this device only), `StillEncoder` (768 px JPEG, no
+  metadata).
+- `IdeaPlacer` (pure): each idea → a real ShotFinder frame (distance → lens/fill), never cutting a
+  must-keep thing that detection can locate, angle (height/move) separate from lens. Ideas that
+  can't be placed are dropped.
+- UI: caption in the existing pill; selected dot's idea name + tip in the tip line; "Finding
+  your shot" after 0.5 s of waiting. Options: "Shot ideas" model list, Compare. Settings: "Gemini
+  (optional)" key field with plain errors ("Your Gemini key isn't working — using Apple's model").
+  One-time notice before the first online scan ("sends a small still of the camera view to
+  Google; on the free tier Google may use it") with Allow / Keep on this phone; switch in Settings.
+- Compare: same still to every model, side-by-side caption, ideas, time; also logged.
+
+## Testing
+- Fake server (URLProtocol stub): slow, failed, offline, bad key, 429, garbled.
+- Real detection: the 34 free test photos in colour (640 px, sources in SOURCES.md) run through
+  the app's own Vision analysis on the simulator; the boxes are exported, and build 63's picker
+  and the new picker are compared on them. A first pick worse than build 63 is a failure.
+- Only the phone proves: camera, live Vision, Gemini speed on cellular, haptics, blur.
+
+## Settled disagreements
+- Default model: owner said Gemini 3.5 Flash-Lite (everyday user wanted Apple). Owner wins; with
+  no key or consent it uses Apple and says so once.
+- "Compare" is the model comparison the owner asked for (not a before/after toggle).
+- Everyday user's wider cleanup (rename Manual, move Share log, Darkroom words) is logged for
+  later, not done now: "don't rewrite working code just to tidy it".
+- Photographer's rules (docs/team/discussion.md) drive IdeaPlacer and the corner rule.
+
 # Klarity — Spec v4 (2026-12-29, overnight brief)
 
 > **Source of truth. Overrides v3 below, CLAUDE.md and every earlier "stop and wait" rule.**
