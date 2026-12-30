@@ -154,7 +154,7 @@ final class OnDeviceShotPicker: ShotPicker {
     /// What goes with the picture: no frame descriptions, no scene labels, only how many boxes.
     static func imageQuestion(count: Int) -> String {
         "The picture shows \(count) numbered yellow boxes, numbers 1 to \(count). "
-            + "Which would a person want to post? Reply on one line: number | label | tip"
+            + "Which one would you post? Reply on one line: number | label | tip"
     }
 
     func answer(_ facts: PickerFacts) async -> PickerAnswer? {
