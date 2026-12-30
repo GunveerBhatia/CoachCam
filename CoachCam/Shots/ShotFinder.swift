@@ -670,7 +670,8 @@ enum ShotFinder {
         // Never first: a frame about a weak box, or a tight close-up (above 1×). The whole
         // subject or the place comes first; close-ups are other options.
         // (Real detection: a box that fills the view is the view, not a thing — a bed, a sofa.)
-        let firm = notLight.filter { !weakSubject($0) && !($0.kind == .detail && $0.lens > 1.01) }
+        let firm = notLight.filter { !weakSubject($0) && !($0.kind == .detail && $0.lens > 1.01)
+            && !$0.notes.contains("faces fit closer") }
         if firm.contains(where: { $0.score >= 0.3 }) { notLight = firm }
         let withThem = notLight.filter { $0.subjectID.map(closePeople.contains) ?? false }
         if !withThem.isEmpty { notLight = withThem }
