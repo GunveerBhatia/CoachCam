@@ -164,6 +164,7 @@ jobs:
 
       - name: Real Vision on the free test photos (Mac, build 63 vs this build)
         # The Simulator's Vision gives empty results, so detection runs on the Mac itself.
+        if: always()
         continue-on-error: true
         run: |
           D=CoachCam/Detection; A=CoachCam/Analysis

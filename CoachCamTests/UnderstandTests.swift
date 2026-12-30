@@ -414,14 +414,18 @@ final class UnderstandTests: XCTestCase {
     @MainActor
     func testBadKeyToldOnceThenNotRetried() async throws {
         try reply("gemini-error-badkey", status: 400)
-        let u = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()), isOnline: { true })
-        let first = await u.read(still: still(), model: .flashLite, consentGiven: true, key: key)
+        // Its own key: a request left over from the previous test can't be counted here.
+        let badKey = "test-bad-key-not-real-1111"
+        let u = SceneUnderstanding(gemini: client(), apple: StubSceneReader(reading: appleReading()),
+                                   budget: GeminiBudget(minGap: 0), defaults: defaults(), isOnline: { true })
+        let first = await u.read(still: still(), model: .flashLite, consentGiven: true, key: badKey)
         XCTAssertEqual(first.userMessage, "Your Gemini key isn't working. Using Apple's model.")
         XCTAssertEqual(first.source, .apple)
         u.reset()
-        let second = await u.read(still: still(), model: .flashLite, consentGiven: true, key: key)
+        let second = await u.read(still: still(), model: .flashLite, consentGiven: true, key: badKey)
         XCTAssertNil(second.userMessage)
-        XCTAssertEqual(StubURLProtocol.sent.count, 1, "a known bad key isn't sent again")
+        let mine = StubURLProtocol.sent.filter { $0.request.value(forHTTPHeaderField: "x-goog-api-key") == badKey }
+        XCTAssertEqual(mine.count, 1, "a known bad key isn't sent again")
     }
 
     /// A fresh, empty settings store for one test.
