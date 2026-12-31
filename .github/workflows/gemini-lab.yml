@@ -1,0 +1,33 @@
+name: gemini-lab
+
+# Runs the Gemini test lab with the GEMINI_TEST_KEY secret. Only on pushes to claude/** that
+# touch the lab; never on pull requests. The scripts never print the key or write it to a file.
+on:
+  push:
+    branches: ['claude/**']
+    paths:
+      - 'tools/gemini-lab/**'
+      - '.github/workflows/gemini-lab.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gemini-lab-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preflight (one tiny request per test picture)
+        env:
+          GEMINI_TEST_KEY: ${{ secrets.GEMINI_TEST_KEY }}
+        run: python3 tools/gemini-lab/preflight/preflight.py 2>&1 | tee preflight.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gemini-lab-${{ github.run_number }}
+          path: preflight.txt
