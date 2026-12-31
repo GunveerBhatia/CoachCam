@@ -25,7 +25,9 @@ jobs:
       - name: Preflight (one tiny request per test picture)
         env:
           GEMINI_TEST_KEY: ${{ secrets.GEMINI_TEST_KEY }}
-        run: python3 tools/gemini-lab/preflight/preflight.py 2>&1 | tee preflight.txt
+        run: |
+          set -o pipefail
+          python3 tools/gemini-lab/preflight/preflight.py 2>&1 | tee preflight.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
